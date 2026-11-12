@@ -1,0 +1,84 @@
+name: Build iOS IPA & Android APK
+
+# 在云端编译出「未签名」的 iOS .ipa 和 Android .apk。
+# - iOS：用 macos runner，flutter build ios --no-codesign，下载后用 Windows 上的 Sideloadly 自签安装。
+# - Android：用 ubuntu runner，flutter build apk，直接安装或用 adb。
+# 触发：手动 (Actions 页面点 Run workflow) 或 push 到 main/master。
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+
+jobs:
+  build-ios:
+    name: iOS (unsigned IPA)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.5'
+          channel: 'stable'
+
+      - name: Flutter version
+        run: flutter --version
+
+      # 补齐 iOS / Android 原生壳（工程里只提交了 lib/，原生目录由 CI 生成）
+      - name: Scaffold native shells
+        run: flutter create .
+
+      - name: Pub get
+        run: flutter pub get
+
+      # 编译 Release，禁用签名（签名交给 Sideloadly）
+      - name: Build unsigned iOS app
+        run: flutter build ios --release --no-codesign
+
+      # 把 .app 打包成 .ipa
+      - name: Package IPA
+        run: |
+          cd build/ios/iphoneos
+          mkdir -p Payload
+          cp -r Runner.app Payload/
+          mkdir -p "$GITHUB_WORKSPACE/build/ios/ipa"
+          cd Payload
+          zip -r "$GITHUB_WORKSPACE/build/ios/ipa/MQTTController.ipa" .
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: mqtt-controller-unsigned-ipa
+          path: build/ios/ipa/*.ipa
+
+  build-android:
+    name: Android (APK)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.24.5'
+          channel: 'stable'
+
+      - name: Flutter version
+        run: flutter --version
+
+      - name: Scaffold native shells
+        run: flutter create .
+
+      - name: Pub get
+        run: flutter pub get
+
+      - name: Build APK
+        run: flutter build apk --release
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: mqtt-controller-apk
+          path: build/app/outputs/flutter-apk/app-release.apk
