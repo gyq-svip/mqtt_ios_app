@@ -8,6 +8,8 @@
 - GitHub Actions（push 到 main 自动跑）同时出 **未签名 .ipa** 和 **.apk**。
 - `.ipa`：Windows 用 Sideloadly + 免费 Apple ID 自签装 iPhone（7 天重签一次）。
   - IPA 顶层必须是 `Payload/Runner.app/`（workflow 已修），否则 Sideloadly 可能读不到 Info.plist 权限。
+  - 每次构建除了 Actions artifact（要登录才能下），还会自动发一个 **Release**，公开直链：
+    `https://github.com/gyq-svip/mqtt_ios_app/releases/latest` → 下载 `MQTTController.ipa`。
   - Info.plist 已带 `NSLocalNetworkUsageDescription`（iOS 14+ 连局域网 broker 必需）、`NSBonjourServices`、`NSAppTransportSecurity`。
 - `.apk`：直接装安卓 / 虚拟机，或 `adb install -r`（固定签名，覆盖安装不丢配置）。
 - 本机已配好 Android SDK（`D:\Android`）+ JDK 17 + 固定签名密钥，可直接 `flutter build apk --release --no-tree-shake-icons` 本地出包。
