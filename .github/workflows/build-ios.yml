@@ -35,7 +35,7 @@ jobs:
 
       # 编译 Release，禁用签名（签名交给 Sideloadly）
       - name: Build unsigned iOS app
-        run: flutter build ios --release --no-codesign
+        run: flutter build ios --release --no-codesign --no-tree-shake-icons
 
       # 把 .app 打包成 .ipa
       - name: Package IPA
@@ -75,7 +75,7 @@ jobs:
         run: flutter pub get
 
       - name: Build APK
-        run: flutter build apk --release
+        run: flutter build apk --release --no-tree-shake-icons
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

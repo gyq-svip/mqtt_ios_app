@@ -5,9 +5,50 @@ import '../app_store.dart';
 import '../models.dart';
 import 'chart_painter.dart';
 
-/// 控件默认图标
+const int kIconCount = 16;
+
+/// 纯 switch 返回编译期常量图标。iOS 的 icon tree-shaking 要求所有 IconData 是常量，
+/// 所以不能用 IconData(codePoint) 动态构造，也不能用 constList[i] 变量索引取值。
+IconData iconByIndex(int i) {
+  switch (i) {
+    case 1:
+      return Icons.power_settings_new;
+    case 2:
+      return Icons.lightbulb_outline;
+    case 3:
+      return Icons.thermostat;
+    case 4:
+      return Icons.water_drop;
+    case 5:
+      return Icons.flash_on;
+    case 6:
+      return Icons.sensors_outlined;
+    case 7:
+      return Icons.tv_outlined;
+    case 8:
+      return Icons.wifi;
+    case 9:
+      return Icons.lock_outline;
+    case 10:
+      return Icons.air;
+    case 11:
+      return Icons.local_fire_department;
+    case 12:
+      return Icons.visibility_outlined;
+    case 13:
+      return Icons.garage_outlined;
+    case 14:
+      return Icons.volume_up;
+    case 15:
+      return Icons.vibration;
+    default:
+      return Icons.bluetooth;
+  }
+}
+
+/// w.icon = 0 用类型默认图标；1..kIconCount 对应 iconByIndex
 IconData iconFor(PanelWidget w) {
-  if (w.icon != 0) return IconData(w.icon, fontFamily: 'MaterialIcons');
+  if (w.icon >= 1 && w.icon <= kIconCount) return iconByIndex(w.icon);
   switch (w.type) {
     case PanelWidgetType.group:
       return Icons.dashboard_outlined;

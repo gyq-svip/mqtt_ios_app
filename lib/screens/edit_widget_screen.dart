@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../app_store.dart';
 import '../models.dart';
+import '../widgets/panel_card.dart';
 
 const List<Color> kPalette = [
   Color(0xFF26C6DA),
@@ -235,6 +236,60 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
                       : null,
                 ),
               ),
+            ],
+          ),
+
+          // ---- 图标 ----
+          _section('图标'),
+          Wrap(
+            spacing: 7,
+            runSpacing: 7,
+            children: [
+              GestureDetector(
+                onTap: () => setState(() => w.icon = 0),
+                child: Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    color: Theme.of(context).colorScheme.surface,
+                    borderRadius: BorderRadius.circular(9),
+                    border: Border.all(
+                        color: w.icon == 0
+                            ? Theme.of(context).colorScheme.primary
+                            : Colors.grey.withOpacity(0.4)),
+                  ),
+                  child: Center(
+                      child: Text('默认',
+                          style: TextStyle(
+                              fontSize: 9,
+                              color: w.icon == 0
+                                  ? Theme.of(context).colorScheme.primary
+                                  : Colors.grey))),
+                ),
+              ),
+              for (int gi = 1; gi <= kIconCount; gi++)
+                GestureDetector(
+                  onTap: () => setState(() => w.icon = gi),
+                  child: Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: w.icon == gi
+                          ? Theme.of(context).colorScheme.primary.withOpacity(0.2)
+                          : Theme.of(context).colorScheme.surface,
+                      borderRadius: BorderRadius.circular(9),
+                      border: w.icon == gi
+                          ? Border.all(
+                              color: Theme.of(context).colorScheme.primary)
+                          : null,
+                    ),
+                    child: Icon(iconByIndex(gi),
+                        size: 19,
+                        color: w.icon == gi
+                            ? Theme.of(context).colorScheme.primary
+                            : Theme.of(context).colorScheme.onSurface),
+                  ),
+                ),
             ],
           ),
 
