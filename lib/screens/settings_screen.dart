@@ -310,13 +310,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
                   height: 14,
                   child: CircularProgressIndicator(strokeWidth: 2))
               : const Icon(Icons.radar, size: 17),
-          label: const Text('扫描局域网 Broker（找真实 IP）'),
+          label: const Text('扫描局域网 Broker'),
         ),
         const SizedBox(height: 6),
         OutlinedButton.icon(
           onPressed: _busy ? null : _testPublic,
           icon: const Icon(Icons.public, size: 17),
-          label: const Text('测试公网 Broker（判断是不是权限问题）'),
+          label: const Text('测试公网 Broker'),
         ),
         if (_probe.isNotEmpty)
           _resultBox(_probe, ok: _probe.startsWith('✓')),

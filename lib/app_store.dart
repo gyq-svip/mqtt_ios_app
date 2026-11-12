@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'models.dart';
 import 'mqtt_service.dart';
+import 'net_diag.dart';
 import 'storage.dart';
 
 class AppStore extends ChangeNotifier {
@@ -482,6 +483,22 @@ class AppStore extends ChangeNotifier {
     status = '连接中…';
     retryHint = '';
     notifyListeners();
+
+    // 连 MQTT 之前先探一次 TCP：iOS「本地网络」权限没生效时，这一层就能拿到
+    // 准确 errno（比 mqtt_client 抛出的异常清楚得多），用户不用再手动点诊断。
+    final probe = await NetDiag.tcpProbe(config.host, config.port,
+        timeout: const Duration(seconds: 3));
+    if (!probe.ok) {
+      _connecting = false;
+      status = '连接失败';
+      lastRawError = probe.text;
+      lastError = friendlyError(probe.text);
+      _addLog('sys', 'broker', '网络预检失败（${config.endpoint}）：${probe.text}');
+      _scheduleRetry();
+      notifyListeners();
+      return;
+    }
+
     final ok = await _mqtt.connect(config);
     _connecting = false;
     if (ok) {
@@ -497,7 +514,9 @@ class AppStore extends ChangeNotifier {
     } else {
       status = '连接失败';
       lastRawError = _mqtt.lastError;
-      lastError = friendlyError(_mqtt.lastError);
+      // TCP 已经通了，说明网络和权限都没问题，卡在 MQTT 协议层/账号层
+      lastError = '网络是通的（${config.endpoint} 已接受 TCP 连接），'
+          '但 MQTT 握手失败：\n${friendlyError(_mqtt.lastError)}';
       _addLog('sys', 'broker',
           '连接失败（${config.endpoint}）：${_mqtt.lastError} → $lastError');
       _scheduleRetry();
