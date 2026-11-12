@@ -59,27 +59,32 @@ class AppStore extends ChangeNotifier {
   /// 把 socket 错误翻译成可执行的提示（公开给设置页的 TCP 自检复用）
   String friendlyError(String raw) {
     final s = raw.toLowerCase();
-    if (s.contains('operation not permitted') ||
-        s.contains('errno = 1') ||
-        s.contains('errno: 1')) {
-      return '本地网络权限未生效：设置 → 隐私与安全性 → 本地网络 → 打开本 App；'
-          '然后杀掉 App 后台重开（点允许后会自动重连）';
+    // 精确取 errno 数字（别用 contains('errno = 1')，会误命中 13/51/61）
+    final m = RegExp(r'errno\s*[=:]?\s*(\d+)').firstMatch(s);
+    final code = m == null ? -1 : int.tryParse(m.group(1)!) ?? -1;
+    if (s.contains('operation not permitted') || code == 1) {
+      return '本地网络权限未生效（errno 1）：设置 → 隐私与安全性 → 本地网络 → '
+          '把本 App 开关关一次再打开，然后杀掉 App 后台重开';
     }
-    if (s.contains('connection refused') || s.contains('errno = 61') || s.contains('errno: 61')) {
+    if (s.contains('connection refused') || code == 61) {
       return 'Broker 拒绝了连接：检查 192.168.71.89:1883 上的 MQTT 服务是否启动';
     }
+    // iOS 上「本地网络」权限没落到 App 上时，系统经常不给 errno 1，
+    // 而是直接报 51 Network is unreachable / 65 No route to host。
+    // 所以不能再简单翻译成"网段不对"（手机 IP 明明是 192.168.71.x）。
     if (s.contains('no route to host') || s.contains('network is unreachable') ||
-        s.contains('errno = 51') || s.contains('errno = 65') ||
-        s.contains('errno: 51') || s.contains('errno: 65')) {
-      return '网络不可达：手机可能与网关不在同一 WiFi，'
-          '手机 IP 应为 192.168.71.x（可扫诊断页二维码查看）';
+        code == 51 || code == 65) {
+      return '连接被系统判定为不可达（errno $code）。'
+          'iOS 上最常见的原因其实是「本地网络」权限没落到本 App：\n'
+          '① 设置 → 隐私与安全性 → 本地网络 → 本 App 开关关一次再打开\n'
+          '② 杀掉 App 后台重开；仍不行就删 App、重启 iPhone、重装后首次打开点「允许」\n'
+          '③ 再检查网段：手机 IP 应为 192.168.71.x';
     }
-    if (s.contains('timed out') || s.contains('timeout') ||
-        s.contains('errno = 60') || s.contains('errno: 60')) {
-      return '连接超时：多为手机与网关不同网段，或被本地网络权限拦截；'
-          '确认手机 WiFi 是 192.168.71.x 且已允许本地网络';
+    if (s.contains('timed out') || s.contains('timeout') || code == 60) {
+      return '连接超时（errno 60）：多为本地网络权限拦截或授权弹窗挂起；'
+          '确认「本地网络」开关已打开，杀后台重开';
     }
-    if (s.contains('host is down') || s.contains('errno = 64')) {
+    if (s.contains('host is down') || code == 64) {
       return '网关不在线：确认 192.168.71.89 设备已通电并连上 WiFi';
     }
     return raw.isEmpty ? '未知原因（见调试页日志）' : raw;
