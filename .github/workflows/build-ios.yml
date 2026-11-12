@@ -10,6 +10,9 @@ on:
   push:
     branches: [main, master]
 
+permissions:
+  contents: write
+
 jobs:
   build-ios:
     name: iOS (unsigned IPA)
@@ -51,6 +54,20 @@ jobs:
         with:
           name: mqtt-controller-unsigned-ipa
           path: build/ios/ipa/*.ipa
+
+      # 同时发到 Release：artifact 只能登录后下载，Release 是公开直链，
+      # 手机/电脑点链接就能拿到 .ipa（下载地址形如
+      # https://github.com/<owner>/<repo>/releases/download/<tag>/MQTTController.ipa）
+      - name: Publish IPA to Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${{ github.run_number }}
+          name: MQTT 面板 未签名 IPA #${{ github.run_number }}
+          body: |
+            未签名 iOS 包（用 Sideloadly / AltStore 自签安装）。
+            提交：${{ github.sha }}
+          files: build/ios/ipa/*.ipa
+          fail_on_unmatched_files: false
 
   build-android:
     name: Android (APK)
