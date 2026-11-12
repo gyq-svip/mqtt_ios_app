@@ -1,4 +1,4 @@
-/// 本地持久化（shared_preferences）。整份配置存一个 JSON 字段。
+// 本地持久化（shared_preferences）。整份配置存一个 JSON 字段。
 import 'package:shared_preferences/shared_preferences.dart';
 import 'dart:convert';
 

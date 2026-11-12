@@ -7,6 +7,12 @@ build/
 .idea/
 .vscode/
 *.iml
+.metadata
+# 只发布 iOS / Android，桌面与 Web 平台不提交
+windows/
+macos/
+linux/
+web/
 ios/Flutter/Flutter.framework/
 ios/Flutter/Flutter.podspec
 macos/Flutter/Flutter.framework/

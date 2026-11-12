@@ -79,6 +79,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ElevatedButton(
             onPressed: () async {
               final data = await store.exportJson();
+              if (!context.mounted) return;
               Clipboard.setData(ClipboardData(text: data));
               ScaffoldMessenger.of(context).showSnackBar(
                   const SnackBar(content: Text('配置已复制到剪贴板')));
@@ -91,6 +92,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               final data = await Clipboard.getData(Clipboard.kTextPlain);
               if (data?.text != null) {
                 final ok = await store.importJson(data!.text!);
+                if (!context.mounted) return;
                 ScaffoldMessenger.of(context).showSnackBar(SnackBar(
                     content: Text(ok ? '导入成功' : '导入失败，格式错误')));
               }

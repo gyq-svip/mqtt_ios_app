@@ -1,5 +1,5 @@
-/// MQTT 通信层：封装 mqtt_client，固定使用 MQTT 3.1.1（对接 ESP32/PicoMQTT 网关）。
-/// 支持：连接/断开、订阅、发布、断线回调、消息回调。
+// MQTT 通信层：封装 mqtt_client，固定使用 MQTT 3.1.1（对接 ESP32/PicoMQTT 网关）。
+// 支持：连接/断开、订阅、发布、断线回调、消息回调。
 import 'dart:async';
 import 'package:mqtt_client/mqtt_client.dart';
 import 'package:mqtt_client/mqtt_server_client.dart';

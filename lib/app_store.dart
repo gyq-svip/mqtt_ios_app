@@ -1,4 +1,4 @@
-/// 全局状态：持有配置/设备/传感器/按钮，驱动 MQTT，向 UI 广播变化。
+// 全局状态：持有配置/设备/传感器/按钮，驱动 MQTT，向 UI 广播变化。
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'models.dart';
@@ -62,8 +62,12 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
     final ok = await _mqtt.connect(config);
     if (ok) {
-      for (final r in relays) _mqtt.subscribe('nodes/${r.id}/state');
-      for (final m in monitors) _mqtt.subscribe(m.topic);
+      for (final r in relays) {
+        _mqtt.subscribe('nodes/${r.id}/state');
+      }
+      for (final m in monitors) {
+        _mqtt.subscribe(m.topic);
+      }
       _mqtt.subscribe('broker/status');
     } else {
       status = '连接失败';
@@ -159,14 +163,18 @@ class AppStore extends ChangeNotifier {
   }
 
   void allOn(RelayDevice r, bool on) {
-    for (int i = 0; i < 4; i++) r.setField(i, on);
+    for (int i = 0; i < 4; i++) {
+      r.setField(i, on);
+    }
     publish('cmd/${r.id}', on ? 'JDQallon' : 'JDQalloff');
     notifyListeners();
     save();
   }
 
   void toggleAll(RelayDevice r) {
-    for (int i = 0; i < 4; i++) r.setField(i, !r.state[i]);
+    for (int i = 0; i < 4; i++) {
+      r.setField(i, !r.state[i]);
+    }
     publish('cmd/${r.id}', 'JDQsw');
     notifyListeners();
     save();
