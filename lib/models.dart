@@ -1,6 +1,35 @@
 // 数据模型：Broker 配置 / 多页面面板 / 通用控件 / 曲线序列 / 状态规则 / 时序点 / 日志
 import 'dart:convert';
 
+/// 传输方式：
+/// - tcp：普通 MQTT（1883），局域网最省事，但 iOS 访问私有地址要「本地网络」授权
+/// - ws ：MQTT over WebSocket（8083），走公网 broker / 域名时能完全绕开本地网络授权
+/// - wss：WebSocket + TLS（8084），公网/域名场景推荐
+enum MqttTransport { tcp, ws, wss }
+
+String mqttTransportLabel(MqttTransport t) {
+  switch (t) {
+    case MqttTransport.tcp:
+      return 'TCP';
+    case MqttTransport.ws:
+      return 'WebSocket';
+    case MqttTransport.wss:
+      return 'WSS';
+  }
+}
+
+/// 各传输方式的默认端口
+int defaultPortFor(MqttTransport t) {
+  switch (t) {
+    case MqttTransport.tcp:
+      return 1883;
+    case MqttTransport.ws:
+      return 8083;
+    case MqttTransport.wss:
+      return 8084;
+  }
+}
+
 /// MQTT Broker 连接配置
 class MqttConfig {
   String host;
@@ -10,6 +39,12 @@ class MqttConfig {
   String password;
   bool autoConnect;
 
+  /// 传输方式（tcp / ws / wss）
+  MqttTransport transport;
+
+  /// WebSocket 路径（EMQX 默认 /mqtt，mosquitto 常见 /mqtt 或 /ws）
+  String wsPath;
+
   MqttConfig({
     this.host = '192.168.71.89',
     this.port = 1883,
@@ -17,7 +52,35 @@ class MqttConfig {
     this.username = '',
     this.password = '',
     this.autoConnect = true,
+    this.transport = MqttTransport.tcp,
+    this.wsPath = '/mqtt',
   });
+
+  bool get isWebSocket => transport != MqttTransport.tcp;
+
+  /// 给用户看的连接目标，例如 192.168.71.89:1883 或 ws://xxx:8083/mqtt
+  String get endpoint {
+    switch (transport) {
+      case MqttTransport.tcp:
+        return '$host:$port';
+      case MqttTransport.ws:
+        return 'ws://$host:$port${_normPath(wsPath)}';
+      case MqttTransport.wss:
+        return 'wss://$host:$port${_normPath(wsPath)}';
+    }
+  }
+
+  /// mqtt_client 的 WebSocket 实现要求 server 参数是带 scheme 的 URI
+  String get wsUri {
+    final scheme = transport == MqttTransport.wss ? 'wss' : 'ws';
+    return '$scheme://$host:$port${_normPath(wsPath)}';
+  }
+
+  static String _normPath(String p) {
+    final t = p.trim();
+    if (t.isEmpty) return '/';
+    return t.startsWith('/') ? t : '/$t';
+  }
 
   Map<String, dynamic> toJson() => {
         'host': host,
@@ -26,6 +89,8 @@ class MqttConfig {
         'username': username,
         'password': password,
         'autoConnect': autoConnect,
+        'transport': transport.name,
+        'wsPath': wsPath,
       };
 
   factory MqttConfig.fromJson(Map<String, dynamic> j) => MqttConfig(
@@ -35,6 +100,11 @@ class MqttConfig {
         username: j['username'] ?? '',
         password: j['password'] ?? '',
         autoConnect: j['autoConnect'] ?? true,
+        transport: MqttTransport.values.firstWhere(
+          (e) => e.name == (j['transport'] ?? 'tcp'),
+          orElse: () => MqttTransport.tcp,
+        ),
+        wsPath: j['wsPath'] ?? '/mqtt',
       );
 }
 

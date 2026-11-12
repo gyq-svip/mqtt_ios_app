@@ -27,7 +27,13 @@ class AppStore extends ChangeNotifier {
 
   /// 最近一次连接失败的原因（已翻译成中文提示）
   String lastError = '';
+
+  /// socket / MQTT 层的原始错误（翻译前），排查时最有价值
+  String lastRawError = '';
   String retryHint = '';
+
+  /// 当前连接目标（给界面显示，例如 192.168.71.89:1883 / ws://xxx:8083/mqtt）
+  String get endpoint => config.endpoint;
 
   final MqttService _mqtt = MqttService();
 
@@ -67,25 +73,27 @@ class AppStore extends ChangeNotifier {
           '把本 App 开关关一次再打开，然后杀掉 App 后台重开';
     }
     if (s.contains('connection refused') || code == 61) {
-      return 'Broker 拒绝了连接：检查 192.168.71.89:1883 上的 MQTT 服务是否启动';
+      return 'Broker 拒绝了连接：检查 ${config.endpoint} 上的 MQTT 服务是否启动'
+          '（WebSocket 方式还要确认 broker 开了 ws 监听，EMQX 默认 8083）';
     }
     // iOS 上「本地网络」权限没落到 App 上时，系统经常不给 errno 1，
     // 而是直接报 51 Network is unreachable / 65 No route to host。
     // 所以不能再简单翻译成"网段不对"（手机 IP 明明是 192.168.71.x）。
     if (s.contains('no route to host') || s.contains('network is unreachable') ||
         code == 51 || code == 65) {
-      return '连接被系统判定为不可达（errno $code）。'
+      return '连接被系统判定为不可达（errno $code，目标 ${config.endpoint}）。'
           'iOS 上最常见的原因其实是「本地网络」权限没落到本 App：\n'
           '① 设置 → 隐私与安全性 → 本地网络 → 本 App 开关关一次再打开\n'
           '② 杀掉 App 后台重开；仍不行就删 App、重启 iPhone、重装后首次打开点「允许」\n'
-          '③ 再检查网段：手机 IP 应为 192.168.71.x';
+          '③ 懒得折腾权限？设置里把传输方式改成 WebSocket/WSS 并指向公网 broker，'
+          '或直接用「扫描局域网 Broker」确认地址';
     }
     if (s.contains('timed out') || s.contains('timeout') || code == 60) {
       return '连接超时（errno 60）：多为本地网络权限拦截或授权弹窗挂起；'
           '确认「本地网络」开关已打开，杀后台重开';
     }
     if (s.contains('host is down') || code == 64) {
-      return '网关不在线：确认 192.168.71.89 设备已通电并连上 WiFi';
+      return '网关不在线：确认 ${config.host} 设备已通电并连上 WiFi';
     }
     return raw.isEmpty ? '未知原因（见调试页日志）' : raw;
   }
@@ -478,17 +486,20 @@ class AppStore extends ChangeNotifier {
     _connecting = false;
     if (ok) {
       lastError = '';
+      lastRawError = '';
       retryHint = '';
       _retryCount = 0;
-      _addLog('sys', 'broker', '已连接 ${config.host}:${config.port}');
+      _addLog('sys', 'broker', '已连接 ${config.endpoint}');
       for (final t in subscribeTopics()) {
         _mqtt.subscribe(t);
       }
       _mqtt.subscribe('broker/status');
     } else {
       status = '连接失败';
+      lastRawError = _mqtt.lastError;
       lastError = friendlyError(_mqtt.lastError);
-      _addLog('sys', 'broker', '连接失败：${_mqtt.lastError} → $lastError');
+      _addLog('sys', 'broker',
+          '连接失败（${config.endpoint}）：${_mqtt.lastError} → $lastError');
       _scheduleRetry();
     }
     notifyListeners();
@@ -556,6 +567,7 @@ class AppStore extends ChangeNotifier {
       _cancelRetry();
       _retryCount = 0;
       lastError = '';
+      lastRawError = '';
       retryHint = '';
     } else if (!_manualDisconnect && !_connecting) {
       _scheduleRetry(); // 意外掉线也自动重连

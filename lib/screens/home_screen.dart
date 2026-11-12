@@ -28,7 +28,7 @@ class _HomeScreenState extends State<HomeScreen> {
             children: [
               Text(store.lastError, style: const TextStyle(fontSize: 14)),
               const SizedBox(height: 12),
-              Text('当前 Broker：${store.config.host}:${store.config.port}',
+              Text('当前 Broker：${store.config.endpoint}',
                   style: const TextStyle(fontSize: 12, color: Colors.grey)),
               if (store.retryHint.isNotEmpty) ...[
                 const SizedBox(height: 6),
@@ -37,11 +37,12 @@ class _HomeScreenState extends State<HomeScreen> {
               ],
               const SizedBox(height: 14),
               const Text(
-                '排查顺序：\n'
-                '1. 设置 → 隐私与安全性 → 本地网络 → 打开本 App\n'
-                '2. 手机 WiFi 的 IP 应为 192.168.71.x（和网关同网段）\n'
-                '3. 关掉 VPN / 无线局域网助理\n'
-                '4. 改完权限杀掉 App 后台重开',
+                '排查顺序（设置页有「连接诊断」可一键跑）：\n'
+                '1. 点「扫描局域网 Broker」，看能不能找到真正开放的地址\n'
+                '2. 点「测试公网 Broker」：能通 → 是本地网络授权拦的\n'
+                '3. 设置 → 隐私与安全性 → 本地网络 → 本 App 开关关一次再打开\n'
+                '4. 关掉 VPN / 无线局域网助理，改完权限杀 App 后台重开\n'
+                '5. 实在弄不好：传输方式改 WebSocket，指向公网 broker 的 8083',
                 style: TextStyle(fontSize: 12, height: 1.6),
               ),
             ],

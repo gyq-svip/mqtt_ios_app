@@ -1,8 +1,9 @@
-import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../app_store.dart';
+import '../models.dart';
+import '../net_diag.dart';
 import '../version.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -18,7 +19,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late TextEditingController _cid;
   late TextEditingController _user;
   late TextEditingController _pass;
+  late TextEditingController _wsPath;
+
   String _probe = '';
+  String _scanMsg = '';
+  String _publicMsg = '';
+  List<ScanHit> _scanHits = [];
+  bool _busy = false;
   String _localIps = '';
 
   @override
@@ -31,11 +38,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _cid = TextEditingController(text: c.clientId);
     _user = TextEditingController(text: c.username);
     _pass = TextEditingController(text: c.password);
+    _wsPath = TextEditingController(text: c.wsPath);
   }
 
   @override
   void dispose() {
-    for (final c in [_host, _port, _cid, _user, _pass]) {
+    for (final c in [_host, _port, _cid, _user, _pass, _wsPath]) {
       c.dispose();
     }
     super.dispose();
@@ -43,33 +51,83 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _loadIps() async {
     try {
-      final list = await NetworkInterface.list(
-          type: InternetAddressType.IPv4, includeLoopback: false);
-      final ips = list.expand((i) => i.addresses).map((a) => a.address).toList();
-      if (mounted) setState(() => _localIps = ips.isEmpty ? '未取到' : ips.join('  '));
+      final ips = await NetDiag.localIps();
+      if (mounted) {
+        setState(() => _localIps = ips.isEmpty ? '未取到（没连 WiFi？）' : ips.join('  '));
+      }
     } catch (e) {
       if (mounted) setState(() => _localIps = '读取失败：$e');
     }
   }
 
-  /// 绕过 MQTT 协议，直接测 TCP 能不能通。
-  /// 通 → 权限/网络没问题，问题在 MQTT 握手；不通 errno=1 → 本地网络权限。
-  Future<void> _probeTcp(AppStore store) async {
-    final host = _host.text.trim();
-    final port = int.tryParse(_port.text.trim()) ?? 1883;
-    setState(() => _probe = '正在测试 $host:$port …');
-    try {
-      final s = await Socket.connect(host, port,
-          timeout: const Duration(seconds: 5));
-      s.destroy();
-      setState(() => _probe = '✓ TCP 可达 $host:$port\n'
-          '网络与本地网络权限都正常；若 MQTT 仍连不上，是协议/Broker 层的问题');
-    } on SocketException catch (e) {
-      final raw = '${e.message} errno=${e.osError?.errorCode ?? '?'}';
-      setState(() => _probe = '✗ TCP 失败：$raw\n${store.friendlyError(raw)}');
-    } catch (e) {
-      setState(() => _probe = '✗ $e');
+  int get _portValue => int.tryParse(_port.text.trim()) ?? 1883;
+
+  /// 切换传输方式：端口若是旧方式默认值就跟着换，避免用户手动改
+  void _setTransport(AppStore store, MqttTransport t) {
+    if (store.config.transport == t) return;
+    final oldDefault = defaultPortFor(store.config.transport);
+    if (int.tryParse(_port.text.trim()) == oldDefault) {
+      _port.text = defaultPortFor(t).toString();
     }
+    setState(() {
+      store.config.transport = t;
+      store.config.port = _portValue;
+    });
+    store.save();
+  }
+
+  void _applyToStore(AppStore store) {
+    store.config.host = _host.text.trim();
+    store.config.port = _portValue;
+    store.config.clientId = _cid.text.trim();
+    store.config.username = _user.text.trim();
+    store.config.password = _pass.text.trim();
+    store.config.wsPath = _wsPath.text.trim().isEmpty ? '/mqtt' : _wsPath.text.trim();
+    store.save();
+  }
+
+  /// 绕过 MQTT 协议，直接测 TCP 能不能通
+  Future<void> _probeTcp(AppStore store) async {
+    setState(() => _probe = '正在测试 ${_host.text.trim()}:$_portValue …');
+    final r = await NetDiag.tcpProbe(_host.text.trim(), _portValue);
+    if (!mounted) return;
+    setState(() {
+      _probe = r.ok
+          ? '${r.text}\n网络与本地网络权限都正常；若 MQTT 仍连不上，'
+              '就是协议/Broker 层的问题（端口对但服务不是 MQTT）'
+          : '${r.text}\n${store.friendlyError(r.text)}';
+    });
+  }
+
+  /// 扫一遍 /24 网段，找开放 MQTT 端口的设备（顺带验证本地网络权限）
+  Future<void> _scanLan() async {
+    final ports = <int>{1883, _portValue};
+    setState(() {
+      _busy = true;
+      _scanMsg = '正在扫描局域网（/24 网段，端口 ${ports.join('/')}）…';
+      _scanHits = [];
+    });
+    final r = await NetDiag.scanSubnet(ports: ports);
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _scanHits = r.hits;
+      _scanMsg = r.summary;
+    });
+  }
+
+  /// 连一次公网 broker：证明 App 的 MQTT 实现没问题
+  Future<void> _testPublic() async {
+    setState(() {
+      _busy = true;
+      _publicMsg = '正在连接公网 broker.emqx.io:1883 …';
+    });
+    final r = await NetDiag.publicBrokerTest();
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _publicMsg = r.text;
+    });
   }
 
   Widget _head(String t) => Padding(
@@ -81,9 +139,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 color: Theme.of(context).colorScheme.primary)),
       );
 
+  Widget _resultBox(String text, {bool? ok}) {
+    final color = ok == null
+        ? Colors.blueGrey
+        : ok
+            ? Colors.green
+            : Colors.orange;
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(top: 8),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: color.withOpacity(0.10),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: color.withOpacity(0.35)),
+      ),
+      child: Text(text, style: const TextStyle(fontSize: 12, height: 1.5)),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final store = Provider.of<AppStore>(context);
+    final cs = Theme.of(context).colorScheme;
     return ListView(
       padding: const EdgeInsets.all(14),
       children: [
@@ -92,13 +170,54 @@ class _SettingsScreenState extends State<SettingsScreen> {
         TextField(
             controller: _host,
             decoration: const InputDecoration(
-                labelText: '地址 (IP / 域名)', border: OutlineInputBorder(), isDense: true)),
+                labelText: '地址 (IP / 域名)',
+                border: OutlineInputBorder(),
+                isDense: true)),
         const SizedBox(height: 8),
         TextField(
             controller: _port,
             keyboardType: TextInputType.number,
             decoration: const InputDecoration(
                 labelText: '端口', border: OutlineInputBorder(), isDense: true)),
+        const SizedBox(height: 10),
+        Text('传输方式',
+            style: TextStyle(fontSize: 11, color: cs.onSurface.withOpacity(0.6))),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 8,
+          runSpacing: 4,
+          children: MqttTransport.values.map((t) {
+            final sel = store.config.transport == t;
+            return ChoiceChip(
+              label: Text(
+                '${mqttTransportLabel(t)}（${defaultPortFor(t)}）',
+                style: const TextStyle(fontSize: 11),
+              ),
+              selected: sel,
+              visualDensity: VisualDensity.compact,
+              onSelected: (_) => _setTransport(store, t),
+            );
+          }).toList(),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          store.config.transport == MqttTransport.tcp
+              ? 'TCP 最省事，但 iOS 访问 192.168.x.x 必须拿到「本地网络」授权；'
+                  '拿不到就换 WebSocket + 公网 broker。'
+              : 'WebSocket 走 HTTP 升级，配合公网 broker / 域名时不需要本地网络授权；'
+                  'EMQX 默认路径 /mqtt，mosquitto 常见 /mqtt 或 /ws。',
+          style: TextStyle(fontSize: 10.5, color: cs.onSurface.withOpacity(0.5), height: 1.4),
+        ),
+        if (store.config.transport != MqttTransport.tcp) ...[
+          const SizedBox(height: 8),
+          TextField(
+              controller: _wsPath,
+              decoration: const InputDecoration(
+                  labelText: 'WebSocket 路径',
+                  hintText: '/mqtt',
+                  border: OutlineInputBorder(),
+                  isDense: true)),
+        ],
         const SizedBox(height: 8),
         TextField(
             controller: _cid,
@@ -129,45 +248,110 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
         FilledButton.icon(
           onPressed: () {
-            store.config.host = _host.text.trim();
-            store.config.port = int.tryParse(_port.text.trim()) ?? 1883;
-            store.config.clientId = _cid.text.trim();
-            store.config.username = _user.text.trim();
-            store.config.password = _pass.text.trim();
-            store.save();
+            _applyToStore(store);
             ScaffoldMessenger.of(context).showSnackBar(
                 const SnackBar(content: Text('已保存，点右上角重新连接生效')));
           },
           icon: const Icon(Icons.save, size: 17),
           label: const Text('保存并应用配置'),
         ),
+
+        // ---- 连接诊断 ----
+        _head('连接诊断'),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: cs.primary.withOpacity(0.06),
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Icon(Icons.my_location, size: 13, color: cs.primary),
+                  const SizedBox(width: 5),
+                  const Text('本机 IP：', style: TextStyle(fontSize: 11)),
+                  Expanded(
+                    child: Text(_localIps,
+                        style: TextStyle(
+                            fontSize: 11,
+                            fontWeight: FontWeight.bold,
+                            color: cs.primary)),
+                  ),
+                  IconButton(
+                    visualDensity: VisualDensity.compact,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(),
+                    icon: const Icon(Icons.refresh, size: 14),
+                    onPressed: _loadIps,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 2),
+              Text('连接的 Broker：${store.config.endpoint}',
+                  style: const TextStyle(fontSize: 11)),
+            ],
+          ),
+        ),
         const SizedBox(height: 8),
         OutlinedButton.icon(
-          onPressed: () => _probeTcp(store),
+          onPressed: _busy ? null : () => _probeTcp(store),
           icon: const Icon(Icons.network_check, size: 17),
-          label: const Text('测试 TCP 连通性（诊断用）'),
+          label: const Text('测试 TCP 连通性'),
+        ),
+        const SizedBox(height: 6),
+        OutlinedButton.icon(
+          onPressed: _busy ? null : _scanLan,
+          icon: _busy
+              ? const SizedBox(
+                  width: 14,
+                  height: 14,
+                  child: CircularProgressIndicator(strokeWidth: 2))
+              : const Icon(Icons.radar, size: 17),
+          label: const Text('扫描局域网 Broker（找真实 IP）'),
+        ),
+        const SizedBox(height: 6),
+        OutlinedButton.icon(
+          onPressed: _busy ? null : _testPublic,
+          icon: const Icon(Icons.public, size: 17),
+          label: const Text('测试公网 Broker（判断是不是权限问题）'),
         ),
         if (_probe.isNotEmpty)
-          Container(
-            width: double.infinity,
-            margin: const EdgeInsets.only(top: 8),
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: (_probe.startsWith('✓')
-                      ? Colors.green
-                      : Colors.orange)
-                  .withOpacity(0.10),
-              borderRadius: BorderRadius.circular(10),
+          _resultBox(_probe, ok: _probe.startsWith('✓')),
+        if (_scanMsg.isNotEmpty)
+          _resultBox(_scanMsg, ok: _scanHits.isNotEmpty),
+        if (_scanHits.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: _scanHits
+                  .map((hit) => ActionChip(
+                        label: Text('用 ${hit.label}',
+                            style: const TextStyle(fontSize: 11)),
+                        onPressed: () {
+                          setState(() {
+                            _host.text = hit.ip;
+                            _port.text = '${hit.port}';
+                            // 1883 走 TCP，其它端口大概率是 WebSocket
+                            store.config.transport = hit.port == 1883
+                                ? MqttTransport.tcp
+                                : store.config.transport;
+                          });
+                          _applyToStore(store);
+                          ScaffoldMessenger.of(context).showSnackBar(
+                              const SnackBar(
+                                  content: Text('已填入该地址，点右上角连接')));
+                        },
+                      ))
+                  .toList(),
             ),
-            child: Text(_probe, style: const TextStyle(fontSize: 12)),
           ),
-        Padding(
-          padding: const EdgeInsets.only(top: 10),
-          child: Text('本机 IP：$_localIps',
-              style: TextStyle(
-                  fontSize: 11,
-                  color: Theme.of(context).colorScheme.onSurface.withOpacity(0.55))),
-        ),
+        if (_publicMsg.isNotEmpty)
+          _resultBox(_publicMsg, ok: _publicMsg.startsWith('✓')),
 
         // ---- 外观 ----
         _head('外观'),
@@ -263,30 +447,11 @@ class _SettingsScreenState extends State<SettingsScreen> {
           label: Text(store.connected ? '断开连接' : '立即连接'),
         ),
         if (!store.connected && store.lastError.isNotEmpty)
-          Container(
-            width: double.infinity,
-            margin: const EdgeInsets.only(top: 10),
-            padding: const EdgeInsets.all(10),
-            decoration: BoxDecoration(
-              color: Colors.orange.withOpacity(0.10),
-              borderRadius: BorderRadius.circular(10),
-              border: Border.all(color: Colors.orange.withOpacity(0.4)),
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text('最近连接错误',
-                    style: TextStyle(fontSize: 11, color: Colors.orange)),
-                const SizedBox(height: 4),
-                Text(store.lastError,
-                    style: const TextStyle(fontSize: 12)),
-                if (store.retryHint.isNotEmpty) ...[
-                  const SizedBox(height: 4),
-                  Text(store.retryHint,
-                      style: const TextStyle(fontSize: 11, color: Colors.grey)),
-                ],
-              ],
-            ),
+          _resultBox(
+            '最近连接错误（${store.config.endpoint}）\n${store.lastError}'
+            '${store.lastRawError.isEmpty ? '' : '\n\n原始错误：${store.lastRawError}'}'
+            '${store.retryHint.isEmpty ? '' : '\n\n${store.retryHint}'}',
+            ok: false,
           ),
         const SizedBox(height: 30),
 

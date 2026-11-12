@@ -82,12 +82,42 @@
 
 `JSON 路径`：`nodes/relay1/state` 内容是 `{"a":1,"b":0,"c":0,"d":0}`，给 A 路开关填 `a` 就取第 A 路；多层级用 `data.temp`。
 
+## 传输方式：TCP / WebSocket / WSS（v1.4.0）
+
+设置页「传输方式」三选一，端口会跟着换默认值：
+
+| 方式 | 默认端口 | 什么时候用 |
+|---|---|---|
+| TCP | 1883 | 局域网直连最省事（PicoMQTT / mosquitto 默认） |
+| WebSocket | 8083 | broker 开了 ws 监听；配合公网 broker / 域名时不需要 iOS 本地网络授权 |
+| WSS | 8084 | 同上但加密，公网场景推荐 |
+
+WebSocket 还要填路径（EMQX 默认 `/mqtt`，mosquitto 常见 `/mqtt` 或 `/ws`）；App 内部会把
+`ws://地址:端口/路径` 整体交给 mqtt_client，UI 上不需要自己拼。
+
+## 连接诊断（v1.4.0，iOS 连不上先跑这三步）
+
+设置页「连接诊断」区，一次把「权限 / 网段 / broker 没起」三种原因分开：
+
+1. **本机 IP**：手机自己读到的地址（对照 broker 是否同网段）。
+2. **测试 TCP 连通性**：绕过 MQTT 直接 `Socket.connect`，把 errno 原样显示出来。
+3. **扫描局域网 Broker**：扫一遍手机所在 /24 网段（1883 + 当前端口，最多 508 个组合，约 3 秒），
+   把真正开放端口的地址列成按钮，点一下直接填进配置。
+   - 全部地址都在极短时间内被拒（errno 65/51/1）→ **几乎可以断定是 iOS「本地网络」权限没落到本 App**；
+   - 有地址在线但端口拒绝（errno 61）→ 网络通了，是 broker 没起或端口不对。
+4. **测试公网 Broker**：连一次 `broker.emqx.io:1883` 做真实 MQTT 握手。
+   能通 → App 的协议栈和出网都正常，问题只剩本地网络授权；不通 → 手机整体出网有问题。
+
+设置页底部还会显示**最近一次连接的原始错误**（翻译前的 socket/MQTT 报错），排查时直接把这段发出来即可。
+
 ## 手机为什么必须走网络
 
 ESP-NOW 是乐鑫在 **WiFi MAC 层**的私有收发方式，手机系统不开放 WiFi 原始帧，App 发不了；
 而蓝牙 BLE 是另一套物理层，ESP8266 根本没有蓝牙硬件。
 所以链路只能是：**手机 → WiFi/TCP → ESP32 网关(MQTT Broker + ESP-NOW) → 节点**。
 iOS 首次连接局域网会弹「本地网络」授权，务必允许；若误点拒绝，到 设置 → 隐私与安全性 → 本地网络 打开（若未列出，先启动一次 App 触发授权）。
+注意：iOS 15+ 权限没生效时，socket 报的常常是 `errno 65 No route to host` / `errno 51 Network is unreachable`，
+**不是** `errno 1 Operation not permitted`，别被"不可达"误导成网段错误。
 
 ## 配置备份
 
@@ -97,7 +127,7 @@ iOS 首次连接局域网会弹「本地网络」授权，务必允许；若误�
 ## 版本号
 
 - `pubspec.yaml` 的 `version` 和 `lib/version.dart` 里的 `kAppVersion` / `kAppBuild` 一起改。
-- App 里两处能看到：标题栏「MQTT 面板」下面的小字、设置页最底部「关于」。当前 `v1.2.0 (3)`。
+- App 里两处能看到：标题栏「MQTT 面板」下面的小字、设置页最底部「关于」。当前 `v1.4.0 (5)`。
 - 自动更新暂未做（后续可以接 GitHub Release 或局域网版本文件）。
 
 ## 未来接 NAS
