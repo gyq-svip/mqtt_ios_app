@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../app_store.dart';
+import '../version.dart';
 import 'panel_screen.dart';
 import 'debug_screen.dart';
 import 'settings_screen.dart';
@@ -25,7 +26,18 @@ class _HomeScreenState extends State<HomeScreen> {
           children: [
             Icon(Icons.hub_outlined, size: 20, color: cs.primary),
             const SizedBox(width: 8),
-            const Text('MQTT 面板', style: TextStyle(fontSize: 17)),
+            Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('MQTT 面板', style: TextStyle(fontSize: 16)),
+                Text(kAppVersionText,
+                    style: TextStyle(
+                        fontSize: 9,
+                        height: 1.1,
+                        color: cs.onSurface.withOpacity(0.45))),
+              ],
+            ),
           ],
         ),
         actions: [

@@ -1,5 +1,6 @@
 // 通用控件渲染：把 PanelWidget 按类型画成卡片，全部绑定 MQTT 主题。
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../app_store.dart';
@@ -67,6 +68,8 @@ IconData iconFor(PanelWidget w) {
       return Icons.lightbulb_outline;
     case PanelWidgetType.joystick:
       return Icons.sports_esports_outlined;
+    case PanelWidgetType.dpad:
+      return Icons.gamepad_outlined;
     case PanelWidgetType.text:
       return Icons.text_fields;
   }
@@ -221,6 +224,8 @@ class PanelCard extends StatelessWidget {
         return _IndicatorBody(w: w, store: store, accent: accent, h: height);
       case PanelWidgetType.joystick:
         return _JoystickBody(w: w, store: store, accent: accent, h: height);
+      case PanelWidgetType.dpad:
+        return _DpadBody(w: w, store: store, accent: accent, h: height);
       case PanelWidgetType.text:
         return _TextBody(w: w, store: store, accent: accent, h: height);
     }
@@ -263,6 +268,10 @@ Widget _title(String s, Color c, {double size = 12}) => Text(
       overflow: TextOverflow.ellipsis,
     );
 
+/// 控制标题字号：控件参数里设了就用设的，没设就按原来的默认值
+double titlePx(PanelWidget w, double def) =>
+    w.titleSize > 0 ? w.titleSize.clamp(8.0, 40.0) : def;
+
 Widget _sub(String s, Color c) => Text(
       s,
       style: TextStyle(fontSize: 9, color: c.withOpacity(0.6)),
@@ -298,7 +307,9 @@ class _GroupBody extends StatelessWidget {
               children: [
                 Text(w.title,
                     style: TextStyle(
-                        fontSize: 14, fontWeight: FontWeight.bold, color: on),
+                        fontSize: titlePx(w, 14),
+                        fontWeight: FontWeight.bold,
+                        color: on),
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis),
                 if (w.text.isNotEmpty && h > 44)
@@ -357,7 +368,7 @@ class _SwitchBody extends StatelessWidget {
         child: Row(children: [
           Icon(iconFor(w), size: 12, color: accent),
           const SizedBox(width: 4),
-          Expanded(child: _title(w.title, accent, size: 10)),
+          Expanded(child: _title(w.title, accent, size: titlePx(w, 10))),
           sw,
         ]),
       );
@@ -370,7 +381,7 @@ class _SwitchBody extends StatelessWidget {
           Row(children: [
             Icon(iconFor(w), size: 13, color: accent),
             const SizedBox(width: 4),
-            Expanded(child: _title(w.title, accent, size: 11)),
+            Expanded(child: _title(w.title, accent, size: titlePx(w, 11))),
           ]),
           const Spacer(),
           Row(children: [
@@ -418,7 +429,7 @@ class _ButtonBody extends StatelessWidget {
             Row(children: [
               Icon(iconFor(w), size: 13, color: accent),
               const SizedBox(width: 4),
-              Expanded(child: _title(label, accent, size: 11)),
+              Expanded(child: _title(label, accent, size: titlePx(w, 11))),
             ]),
             const Spacer(),
           ],
@@ -485,7 +496,7 @@ class _ValueBody extends StatelessWidget {
           children: [
             Icon(iconFor(w), size: 11, color: accent),
             const SizedBox(width: 3),
-            Expanded(child: _title(w.title, accent, size: 10)),
+            Expanded(child: _title(w.title, accent, size: titlePx(w, 10))),
             Text.rich(
               TextSpan(children: [
                 TextSpan(
@@ -514,7 +525,7 @@ class _ValueBody extends StatelessWidget {
           Row(children: [
             Icon(iconFor(w), size: 12, color: accent),
             const SizedBox(width: 4),
-            Expanded(child: _title(w.title, accent, size: 10)),
+            Expanded(child: _title(w.title, accent, size: titlePx(w, 10))),
           ]),
           const Spacer(),
           Row(
@@ -619,6 +630,61 @@ class _ChartBody extends StatelessWidget {
       ));
     }
 
+    // ---- Y 轴：共用一根（左），或每条线一根（左/右，颜色对应） ----
+    ChartAxisSpec? axisL;
+    ChartAxisSpec? axisR;
+    var drawLines = resolved;
+    if (resolved.isEmpty) {
+      axisL = ChartAxisSpec(
+          color: accent, lo: 0, hi: 1, decimals: w.decimals, unit: w.unit);
+    } else if (w.sharedAxis || resolved.length == 1) {
+      final lo = resolved.map((e) => e.minV).reduce((a, b) => a < b ? a : b);
+      final hi = resolved.map((e) => e.maxV).reduce((a, b) => a > b ? a : b);
+      axisL = ChartAxisSpec(
+          color: resolved.first.color,
+          lo: lo,
+          hi: hi,
+          decimals: w.decimals,
+          unit: specs.first.unit);
+      drawLines = [
+        for (final l in resolved)
+          ChartLine(l.label, l.points, l.color, lo, hi)
+      ];
+    } else {
+      final a = resolved[0];
+      final b = resolved[1];
+      axisL = ChartAxisSpec(
+          color: a.color,
+          lo: a.minV,
+          hi: a.maxV,
+          decimals: w.decimals,
+          unit: specs[0].unit);
+      axisR = ChartAxisSpec(
+          color: b.color,
+          lo: b.minV,
+          hi: b.maxV,
+          decimals: w.decimals,
+          unit: specs[1].unit);
+      drawLines = [
+        a,
+        b,
+        // 第 3 条及以后跟左轴走
+        for (final l in resolved.skip(2))
+          ChartLine(l.label, l.points, l.color, a.minV, a.maxV),
+      ];
+    }
+
+    // 时间范围（底部刻度用）
+    var startTs = 0;
+    var endTs = 0;
+    for (final l in resolved) {
+      if (l.points.isEmpty) continue;
+      final f = l.points.first.ts;
+      final t = l.points.last.ts;
+      if (startTs == 0 || f < startTs) startTs = f;
+      if (t > endTs) endTs = t;
+    }
+
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 7, 10, 6),
       child: Column(
@@ -627,7 +693,7 @@ class _ChartBody extends StatelessWidget {
           Row(children: [
             Icon(iconFor(w), size: 13, color: accent),
             const SizedBox(width: 5),
-            Expanded(child: _title(w.title, accent, size: 11)),
+            Expanded(child: _title(w.title, accent, size: titlePx(w, 11))),
           ]),
           if (h > 90) ...[
             const SizedBox(height: 3),
@@ -636,7 +702,15 @@ class _ChartBody extends StatelessWidget {
           const SizedBox(height: 4),
           Expanded(
             child: CustomPaint(
-              painter: ChartPainter(lines: resolved, dark: dark),
+              painter: ChartPainter(
+                lines: drawLines,
+                dark: dark,
+                left: axisL,
+                right: axisR,
+                showAxis: w.axisLabels && h > 70,
+                startTs: startTs,
+                endTs: endTs,
+              ),
               child: const SizedBox.expand(),
             ),
           ),
@@ -669,7 +743,7 @@ class _LogBody extends StatelessWidget {
           Row(children: [
             Icon(iconFor(w), size: 13, color: accent),
             const SizedBox(width: 5),
-            Expanded(child: _title(w.title, accent, size: 11)),
+            Expanded(child: _title(w.title, accent, size: titlePx(w, 11))),
             _sub(w.filter.isEmpty ? '全部' : w.filter, cs.onSurface),
           ]),
           const SizedBox(height: 4),
@@ -793,7 +867,7 @@ class _SliderBodyState extends State<_SliderBody> {
         child: Row(children: [
           Icon(iconFor(widget.w), size: 11, color: widget.accent),
           const SizedBox(width: 3),
-          Expanded(child: _title(widget.w.title, widget.accent, size: 10)),
+          Expanded(child: _title(widget.w.title, widget.accent, size: titlePx(widget.w, 10))),
           Expanded(flex: 2, child: slider),
           valueText,
         ]),
@@ -807,7 +881,7 @@ class _SliderBodyState extends State<_SliderBody> {
           Row(children: [
             Icon(iconFor(widget.w), size: 12, color: widget.accent),
             const SizedBox(width: 4),
-            Expanded(child: _title(widget.w.title, widget.accent, size: 10)),
+            Expanded(child: _title(widget.w.title, widget.accent, size: titlePx(widget.w, 10))),
             valueText,
           ]),
           SizedBox(
@@ -852,7 +926,7 @@ class _IndicatorBody extends StatelessWidget {
         child: Row(children: [
           dot,
           const SizedBox(width: 6),
-          Expanded(child: _title(w.title, accent, size: 10)),
+          Expanded(child: _title(w.title, accent, size: titlePx(w, 10))),
           Text(on ? 'ON' : 'OFF',
               style: TextStyle(
                   fontSize: 10, fontWeight: FontWeight.bold, color: c)),
@@ -867,7 +941,7 @@ class _IndicatorBody extends StatelessWidget {
           Row(children: [
             Icon(iconFor(w), size: 13, color: accent),
             const SizedBox(width: 4),
-            Expanded(child: _title(w.title, accent, size: 11)),
+            Expanded(child: _title(w.title, accent, size: titlePx(w, 11))),
           ]),
           const Spacer(),
           Row(children: [
@@ -999,7 +1073,7 @@ class _JoystickBodyState extends State<_JoystickBody> {
             Icon(iconFor(widget.w), size: 13, color: widget.accent),
             const SizedBox(width: 5),
             Expanded(
-                child: _title(widget.w.title, widget.accent, size: 11)),
+                child: _title(widget.w.title, widget.accent, size: titlePx(widget.w, 11))),
             Text('${_x.toStringAsFixed(2)}, ${_y.toStringAsFixed(2)}',
                 style: TextStyle(
                     fontFamily: 'monospace',
@@ -1030,7 +1104,8 @@ class _JoystickBodyState extends State<_JoystickBody> {
                         cx: cx,
                         cy: cy,
                         radius: r < 10 ? 10 : r,
-                        onSurface: cs.onSurface),
+                        onSurface: cs.onSurface,
+                        dark: Theme.of(context).brightness == Brightness.dark),
                     child: const SizedBox.expand(),
                   ),
                 );
@@ -1049,6 +1124,7 @@ class _JoystickPainter extends CustomPainter {
   final Color accent;
   final double x, y, cx, cy, radius;
   final Color onSurface;
+  final bool dark;
   const _JoystickPainter({
     required this.accent,
     required this.x,
@@ -1057,53 +1133,99 @@ class _JoystickPainter extends CustomPainter {
     required this.cy,
     required this.radius,
     required this.onSurface,
+    this.dark = true,
   });
 
   @override
   void paint(Canvas canvas, Size size) {
     final center = Offset(cx, cy);
+    final rect = Rect.fromCircle(center: center, radius: radius);
+
+    // 底盘：径向渐变 + 外圈
+    canvas.drawCircle(
+      center,
+      radius,
+      Paint()
+        ..shader = RadialGradient(colors: [
+          accent.withOpacity(dark ? 0.20 : 0.14),
+          accent.withOpacity(0.02),
+        ]).createShader(rect),
+    );
     canvas.drawCircle(
         center,
         radius,
         Paint()
-          ..color = accent.withOpacity(0.08)
-          ..style = PaintingStyle.fill);
+          ..color = accent.withOpacity(0.55)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 2);
+
+    // 8 向刻度（长/短交替，像手柄的防滑纹）
+    for (int i = 0; i < 8; i++) {
+      final a = i * math.pi / 4;
+      final inner = radius * (i % 2 == 0 ? 0.84 : 0.90);
+      final outer = radius * 0.96;
+      canvas.drawLine(
+        center + Offset(math.cos(a) * inner, math.sin(a) * inner),
+        center + Offset(math.cos(a) * outer, math.sin(a) * outer),
+        Paint()
+          ..color = onSurface.withOpacity(i % 2 == 0 ? 0.28 : 0.14)
+          ..strokeWidth = i % 2 == 0 ? 1.6 : 1.0
+          ..strokeCap = StrokeCap.round,
+      );
+    }
+
+    // 中间活动范围提示圈
     canvas.drawCircle(
         center,
-        radius,
+        radius * 0.62,
+        Paint()
+          ..color = onSurface.withOpacity(0.10)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1);
+
+    // 方向连线
+    final knob = Offset(cx + x * radius, cy + y * radius);
+    canvas.drawLine(
+        center,
+        knob,
         Paint()
           ..color = accent.withOpacity(0.45)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.5);
-    canvas.drawLine(
-        Offset(cx - radius, cy),
-        Offset(cx + radius, cy),
+          ..strokeWidth = 2.5
+          ..strokeCap = StrokeCap.round);
+
+    // 摇杆头：投影 + 渐变 + 白圈 + 高光
+    final kr = (radius * 0.38).clamp(11.0, 30.0);
+    canvas.drawCircle(
+        knob + const Offset(0, 2.5),
+        kr,
         Paint()
-          ..color = onSurface.withOpacity(0.15)
-          ..strokeWidth = 1);
-    canvas.drawLine(
-        Offset(cx, cy - radius),
-        Offset(cx, cy + radius),
-        Paint()
-          ..color = onSurface.withOpacity(0.15)
-          ..strokeWidth = 1);
-    final knob = Offset(cx + x * radius, cy + y * radius);
-    canvas.drawLine(center, knob,
-        Paint()..color = accent.withOpacity(0.5)..strokeWidth = 2);
+          ..color = Colors.black.withOpacity(dark ? 0.42 : 0.18)
+          ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 4));
+    canvas.drawCircle(
+      knob,
+      kr,
+      Paint()
+        ..shader = RadialGradient(
+          center: const Alignment(-0.35, -0.45),
+          colors: [
+            Color.lerp(accent, Colors.white, 0.55)!,
+            accent,
+            Color.lerp(accent, Colors.black, 0.28)!,
+          ],
+        ).createShader(
+            Rect.fromCircle(center: knob, radius: kr)),
+    );
     canvas.drawCircle(
         knob,
-        16,
-        Paint()
-          ..color = accent.withOpacity(0.30)
-          ..style = PaintingStyle.fill);
-    canvas.drawCircle(knob, 13, Paint()..color = accent);
-    canvas.drawCircle(
-        knob,
-        13,
+        kr,
         Paint()
           ..color = Colors.white.withOpacity(0.55)
           ..style = PaintingStyle.stroke
-          ..strokeWidth = 1.5);
+          ..strokeWidth = 1.4);
+    canvas.drawCircle(
+        knob + Offset(-kr * 0.32, -kr * 0.36),
+        kr * 0.26,
+        Paint()..color = Colors.white.withOpacity(0.42));
   }
 
   @override
@@ -1111,7 +1233,254 @@ class _JoystickPainter extends CustomPainter {
       oldDelegate.x != x ||
       oldDelegate.y != y ||
       oldDelegate.radius != radius ||
-      oldDelegate.accent != accent;
+      oldDelegate.accent != accent ||
+      oldDelegate.dark != dark;
+}
+
+// ---------------- 方向键（遥控车用：上/下/左/右 + 中键） ----------------
+class _DpadBody extends StatefulWidget {
+  final PanelWidget w;
+  final AppStore store;
+  final Color accent;
+  final double h;
+  const _DpadBody(
+      {required this.w,
+      required this.store,
+      required this.accent,
+      required this.h});
+  @override
+  State<_DpadBody> createState() => _DpadBodyState();
+}
+
+class _DpadBodyState extends State<_DpadBody> {
+  int _pressed = -1; // 0上 1下 2左 3右 4中
+
+  int _hit(Offset p, Size size) {
+    final s = size.shortestSide;
+    final c = Offset(size.width / 2, size.height / 2);
+    final d = p - c;
+    if (d.distance <= s * 0.16) return 4;
+    if (d.dx.abs() > d.dy.abs()) return d.dx > 0 ? 3 : 2;
+    return d.dy > 0 ? 1 : 0;
+  }
+
+  void _press(int i) {
+    if (i == _pressed) return;
+    final t = widget.w.pubTopic.trim();
+    final keys = widget.w.dpadKeys();
+    setState(() => _pressed = i);
+    if (t.isNotEmpty && keys[i].isNotEmpty) {
+      widget.store.publish(t, keys[i],
+          retain: widget.w.retain, qos: widget.w.qos);
+    }
+  }
+
+  void _release() {
+    if (_pressed < 0) return;
+    final t = widget.w.pubTopic.trim();
+    final off = widget.w.payloadOff.trim();
+    setState(() => _pressed = -1);
+    if (off.isNotEmpty && t.isNotEmpty) {
+      widget.store.publish(t, off,
+          retain: widget.w.retain, qos: widget.w.qos);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final enabled = !widget.store.editing;
+    final keys = widget.w.dpadKeys();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
+      child: Column(
+        children: [
+          Row(children: [
+            Icon(iconFor(widget.w), size: 13, color: widget.accent),
+            const SizedBox(width: 5),
+            Expanded(
+                child: _title(widget.w.title,
+                    widget.accent, size: titlePx(widget.w, 11))),
+            Text(
+                _pressed < 0 ? '待按' : ['↑', '↓', '←', '→', '●'][_pressed],
+                style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    color: _pressed < 0
+                        ? cs.onSurface.withOpacity(0.4)
+                        : widget.accent)),
+          ]),
+          Expanded(
+            child: LayoutBuilder(builder: (context, box) {
+              final size = Size(box.maxWidth, box.maxHeight);
+              return GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onPanDown: enabled
+                    ? (d) => _press(_hit(d.localPosition, size))
+                    : null,
+                onPanUpdate: enabled
+                    ? (d) => _press(_hit(d.localPosition, size))
+                    : null,
+                onPanEnd: enabled ? (_) => _release() : null,
+                onPanCancel: enabled ? _release : null,
+                onTapUp: enabled
+                    ? (d) {
+                        _press(_hit(d.localPosition, size));
+                        Future.delayed(
+                            const Duration(milliseconds: 120), _release);
+                      }
+                    : null,
+                child: CustomPaint(
+                  painter: _DpadPainter(
+                    accent: widget.accent,
+                    onSurface: cs.onSurface,
+                    dark: dark,
+                    pressed: _pressed,
+                  ),
+                  child: const SizedBox.expand(),
+                ),
+              );
+            }),
+          ),
+          if (widget.h > 150)
+            _sub('${widget.w.pubTopic}  ${keys.join(" / ")}', cs.onSurface),
+        ],
+      ),
+    );
+  }
+}
+
+class _DpadPainter extends CustomPainter {
+  final Color accent;
+  final Color onSurface;
+  final bool dark;
+  final int pressed;
+  const _DpadPainter({
+    required this.accent,
+    required this.onSurface,
+    required this.dark,
+    required this.pressed,
+  });
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = math.min(size.width, size.height);
+    if (s < 24) return;
+    final center = Offset(size.width / 2, size.height / 2);
+    final arm = s * 0.36;
+    final pad = s * 0.98;
+    final r = Radius.circular(s * 0.11);
+
+    final vRect = RRect.fromRectAndRadius(
+        Rect.fromCenter(center: center, width: arm, height: pad), r);
+    final hRect = RRect.fromRectAndRadius(
+        Rect.fromCenter(center: center, width: pad, height: arm), r);
+
+    final fillPaint = Paint()
+      ..shader = LinearGradient(
+        begin: Alignment.topLeft,
+        end: Alignment.bottomRight,
+        colors: [
+          accent.withOpacity(dark ? 0.20 : 0.14),
+          accent.withOpacity(0.05),
+        ],
+      ).createShader(Rect.fromCenter(center: center, width: s, height: s));
+    canvas.drawRRect(vRect, fillPaint);
+    canvas.drawRRect(hRect, fillPaint);
+
+    final stroke = Paint()
+      ..color = accent.withOpacity(0.5)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.4;
+    canvas.drawRRect(vRect, stroke);
+    canvas.drawRRect(hRect, stroke);
+
+    // 按下高亮块
+    if (pressed >= 0 && pressed <= 3) {
+      final hl = Paint()..color = accent.withOpacity(0.38);
+      final w = arm * 0.92;
+      final len = s * 0.33;
+      Rect rc;
+      switch (pressed) {
+        case 0:
+          rc = Rect.fromCenter(
+              center: Offset(center.dx, center.dy - pad / 2 + len / 2),
+              width: w,
+              height: len);
+          break;
+        case 1:
+          rc = Rect.fromCenter(
+              center: Offset(center.dx, center.dy + pad / 2 - len / 2),
+              width: w,
+              height: len);
+          break;
+        case 2:
+          rc = Rect.fromCenter(
+              center: Offset(center.dx - pad / 2 + len / 2, center.dy),
+              width: len,
+              height: w);
+          break;
+        default:
+          rc = Rect.fromCenter(
+              center: Offset(center.dx + pad / 2 - len / 2, center.dy),
+              width: len,
+              height: w);
+      }
+      canvas.drawRRect(
+          RRect.fromRectAndRadius(rc, Radius.circular(s * 0.09)), hl);
+    }
+
+    // 四个箭头
+    void arrow(Offset dir, bool on) {
+      final tip = center + dir * (pad / 2 - s * 0.02);
+      final base = center + dir * (pad / 2 - s * 0.20);
+      final side = Offset(-dir.dy, dir.dx) * (s * 0.075);
+      final path = Path()
+        ..moveTo(tip.dx, tip.dy)
+        ..lineTo(base.dx + side.dx, base.dy + side.dy)
+        ..lineTo(base.dx - side.dx, base.dy - side.dy)
+        ..close();
+      canvas.drawPath(
+          path,
+          Paint()
+            ..color = on
+                ? Colors.white
+                : accent.withOpacity(dark ? 0.85 : 0.75));
+    }
+
+    arrow(const Offset(0, -1), pressed == 0);
+    arrow(const Offset(0, 1), pressed == 1);
+    arrow(const Offset(-1, 0), pressed == 2);
+    arrow(const Offset(1, 0), pressed == 3);
+
+    // 中键
+    final cr = s * 0.15;
+    canvas.drawCircle(
+        center,
+        cr,
+        Paint()..color = accent.withOpacity(pressed == 4 ? 0.5 : 0.16));
+    canvas.drawCircle(
+        center,
+        cr,
+        Paint()
+          ..color = accent.withOpacity(0.7)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.6);
+    canvas.drawCircle(
+        center,
+        cr * 0.42,
+        Paint()
+          ..color = pressed == 4
+              ? Colors.white
+              : accent.withOpacity(0.85));
+  }
+
+  @override
+  bool shouldRepaint(covariant _DpadPainter oldDelegate) =>
+      oldDelegate.accent != accent ||
+      oldDelegate.pressed != pressed ||
+      oldDelegate.dark != dark;
 }
 
 // ---------------- 文本 / 状态 ----------------

@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../app_store.dart';
+import '../version.dart';
 
 class SettingsScreen extends StatefulWidget {
   const SettingsScreen({super.key});
@@ -196,6 +197,29 @@ class _SettingsScreenState extends State<SettingsScreen> {
           onPressed: () => store.connected ? store.disconnect() : store.connect(),
           icon: Icon(store.connected ? Icons.link_off : Icons.link, size: 17),
           label: Text(store.connected ? '断开连接' : '立即连接'),
+        ),
+        const SizedBox(height: 30),
+
+        // ---- 关于 / 版本 ----
+        _head('关于'),
+        ListTile(
+          leading: const Icon(Icons.info_outline, size: 20),
+          title: const Text('MQTT 面板 $kAppVersionText'),
+          subtitle: const Text('ESP32 网关 · 多页面自定义面板',
+              style: TextStyle(fontSize: 11)),
+          contentPadding: EdgeInsets.zero,
+          trailing: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+            decoration: BoxDecoration(
+              color: Theme.of(context).colorScheme.primary.withOpacity(0.12),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Text(kAppVersion,
+                style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    color: Theme.of(context).colorScheme.primary)),
+          ),
         ),
         const SizedBox(height: 30),
       ],

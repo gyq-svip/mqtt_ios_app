@@ -41,6 +41,12 @@ class MqttConfig {
 /// 页面布局模式
 enum PanelLayout { grid, free }
 
+/// 自由画布的基准宽度（设计像素），所有 x/y/w/h 都按这个宽度换算
+const double kDesignWidth = 360;
+
+/// 自由画布四周留白
+const double kFreePad = 12;
+
 /// 一个页面（比如「主面板」「红外遥控器」），可各自选网格或自由画布
 class PanelPage {
   String id;
@@ -89,6 +95,37 @@ class PanelPage {
             .map((e) => PanelWidget.fromJson(e))
             .toList(),
       );
+
+  /// 网格排布 → 自由画布坐标：按原来的顺序和宽高档位自动摆放一遍，
+  /// 保证切到自由画布后控件不重叠、位置和原来基本一致，之后就能随便拖。
+  void autoArrangeFromGrid() {
+    const gap = 8.0;
+    const usable = kDesignWidth - kFreePad * 2;
+    const unit = (usable - gap * 3) / 4;
+    var x = kFreePad;
+    var y = kFreePad;
+    var rowH = 0.0;
+    for (final w in widgets) {
+      final cs = w.colSpan.clamp(1, 4);
+      final width = unit * cs + gap * (cs - 1);
+      final tall = w.type == PanelWidgetType.chart ||
+          w.type == PanelWidgetType.log ||
+          w.type == PanelWidgetType.joystick;
+      final h = tall ? w.gridHeight() + 60 : w.gridHeight();
+      if (x + width > kDesignWidth - kFreePad + 0.5) {
+        x = kFreePad;
+        y += rowH + gap;
+        rowH = 0;
+      }
+      w.x = x;
+      w.y = y;
+      w.w = width;
+      w.h = h;
+      x += width + gap;
+      if (h > rowH) rowH = h;
+    }
+    canvasHeight = (y + rowH + 72).clamp(420.0, 4000.0).toDouble();
+  }
 }
 
 /// 控件类型
@@ -102,6 +139,7 @@ enum PanelWidgetType {
   slider, // 滑杆
   indicator, // 状态指示灯
   joystick, // 摇杆（双轴）
+  dpad, // 方向键（上下左右 + 中键，遥控车用）
   text, // 文本 / 状态
 }
 
@@ -125,6 +163,8 @@ String widgetTypeName(PanelWidgetType t) {
       return '状态灯';
     case PanelWidgetType.joystick:
       return '摇杆';
+    case PanelWidgetType.dpad:
+      return '方向键';
     case PanelWidgetType.text:
       return '文本/状态';
   }
@@ -240,6 +280,8 @@ class PanelWidget {
   List<ValueRule> rules;
   double fontSize;
   int align; // 0左 1中 2右
+  double titleSize; // 标题字号，0 = 自动（按卡片尺寸给默认值）
+  bool axisLabels; // 曲线是否显示 Y 轴刻度数值
 
   // 摇杆
   bool joySendContinuous; // 拖动持续发送，否则松手才发
@@ -283,6 +325,8 @@ class PanelWidget {
     List<ValueRule>? rules,
     this.fontSize = 14,
     this.align = 1,
+    this.titleSize = 0,
+    this.axisLabels = true,
     this.joySendContinuous = true,
     this.joyIntervalMs = 120,
     this.joyReturnCenter = true,
@@ -327,6 +371,8 @@ class PanelWidget {
         'rules': rules.map((e) => e.toJson()).toList(),
         'fontSize': fontSize,
         'align': align,
+        'titleSize': titleSize,
+        'axisLabels': axisLabels,
         'joySendContinuous': joySendContinuous,
         'joyIntervalMs': joyIntervalMs,
         'joyReturnCenter': joyReturnCenter,
@@ -376,6 +422,8 @@ class PanelWidget {
             .toList(),
         fontSize: (j['fontSize'] as num?)?.toDouble() ?? 14,
         align: j['align'] ?? 1,
+        titleSize: (j['titleSize'] as num?)?.toDouble() ?? 0,
+        axisLabels: j['axisLabels'] ?? true,
         joySendContinuous: j['joySendContinuous'] ?? true,
         joyIntervalMs: j['joyIntervalMs'] ?? 120,
         joyReturnCenter: j['joyReturnCenter'] ?? true,
@@ -397,6 +445,18 @@ class PanelWidget {
   /// 网格模式下的高度
   double gridHeight() =>
       heightLevels[heightLevel.clamp(0, heightLevels.length - 1).toInt()];
+
+  /// 方向键 5 个键分别发送的内容，存在 payload 里用 | 分隔：上|下|左|右|中
+  List<String> dpadKeys() {
+    final p = payload.split('|');
+    const def = ['UP', 'DOWN', 'LEFT', 'RIGHT', 'OK'];
+    final out = <String>[];
+    for (int i = 0; i < 5; i++) {
+      final v = i < p.length ? p[i].trim() : '';
+      out.add(v.isEmpty ? def[i] : v);
+    }
+    return out;
+  }
 }
 
 /// 曲线上的一个数据点

@@ -44,7 +44,10 @@ class AppStore extends ChangeNotifier {
     final main = PanelPage(
       id: 'page_main',
       name: '主面板',
-      layout: PanelLayout.grid,
+      // 主面板也走自由画布：控件可任意拖动、拖右下角改大小
+      layout: PanelLayout.free,
+      snap: true,
+      grid: 8,
       widgets: [
         PanelWidget(
             id: id(),
@@ -137,68 +140,114 @@ class AppStore extends ChangeNotifier {
       ],
     );
 
-    // 遥控器示例页：自由画布 + 小按钮，演示红外/摇杆怎么用
+    // 把上面的网格档位换算成自由画布坐标
+    main.autoArrangeFromGrid();
+
+    // 遥控车示例页：状态条 + 十字方向键 + 摇杆 + 一排小按钮 + 速度滑杆
+    int ri = 0;
+    String rid() => 'r${ri++}';
     final remote = PanelPage(
       id: 'page_remote',
       name: '遥控器',
       layout: PanelLayout.free,
-      canvasHeight: 760,
+      canvasHeight: 640,
       snap: true,
       grid: 8,
       widgets: [
+        // 顶部提示条（不订阅主题，纯说明）
         PanelWidget(
-            id: id(),
+            id: rid(),
             type: PanelWidgetType.text,
-            title: '红外遥控器',
-            text: '点编辑模式可自由拖动摆放',
+            title: '遥控车',
+            text: '遥控车 · 按住方向键 / 拖摇杆',
             x: 12,
             y: 8,
             w: 336,
-            h: 44,
-            fontSize: 17,
+            h: 40,
+            fontSize: 14,
             align: 1,
             color: 0xFF26C6DA),
-        for (int r = 0; r < 3; r++)
-          for (int c = 0; c < 3; c++)
-            PanelWidget(
-              id: id(),
-              type: PanelWidgetType.button,
-              title: '${r * 3 + c + 1}',
-              pubTopic: 'cmd/ir1',
-              payload: 'KEY_${r * 3 + c + 1}',
-              x: 24 + c * 108,
-              y: 70 + r * 68,
-              w: 96,
-              h: 56,
-              heightLevel: 0,
-              color: 0xFF42A5F5,
-            ),
+        // 十字方向键（按住一直走，松手发 STOP）
         PanelWidget(
-            id: id(),
+            id: rid(),
+            type: PanelWidgetType.dpad,
+            title: '方向',
+            pubTopic: 'cmd/car1',
+            payload: 'UP|DOWN|LEFT|RIGHT|OK',
+            payloadOff: 'STOP',
+            x: 92,
+            y: 56,
+            w: 176,
+            h: 180,
+            titleSize: 12,
+            color: 0xFF26C6DA),
+        // 双轴摇杆（走 MQTT 的 x/y 连续量）
+        PanelWidget(
+            id: rid(),
             type: PanelWidgetType.joystick,
-            title: '方向摇杆',
+            title: '摇杆',
             pubTopic: 'cmd/car1',
             payload: '{"x":{x},"y":{y}}',
-            x: 16,
-            y: 290,
-            w: 328,
-            h: 220,
+            joyIntervalMs: 120,
+            x: 12,
+            y: 244,
+            w: 336,
+            h: 184,
+            titleSize: 12,
             color: 0xFFAB47BC),
+        // 一排小按钮：迷你尺寸，正好演示「按钮能多小」
         PanelWidget(
-            id: id(),
-            type: PanelWidgetType.text,
-            title: '连接状态',
-            topic: 'broker/status',
-            text: '网关: {v}',
-            x: 16,
-            y: 530,
-            w: 328,
-            h: 56,
-            fontSize: 15,
-            rules: [
-              ValueRule(match: 'online', text: '网关在线', color: 0xFF66BB6A),
-              ValueRule(match: '*', text: '网关离线 / 未知: {v}', color: 0xFFEF5350),
-            ]),
+            id: rid(),
+            type: PanelWidgetType.button,
+            title: '停车',
+            pubTopic: 'cmd/car1',
+            payload: 'STOP',
+            x: 12,
+            y: 436,
+            w: 104,
+            h: 46,
+            heightLevel: 0,
+            color: 0xFFEF5350),
+        PanelWidget(
+            id: rid(),
+            type: PanelWidgetType.button,
+            title: '喇叭',
+            pubTopic: 'cmd/car1',
+            payload: 'BEEP',
+            x: 124,
+            y: 436,
+            w: 104,
+            h: 46,
+            heightLevel: 0,
+            color: 0xFFFFA726),
+        PanelWidget(
+            id: rid(),
+            type: PanelWidgetType.button,
+            title: '灯光',
+            pubTopic: 'cmd/car1',
+            payload: 'LIGHT',
+            x: 236,
+            y: 436,
+            w: 104,
+            h: 46,
+            heightLevel: 0,
+            color: 0xFF42A5F5),
+        // 速度滑杆
+        PanelWidget(
+            id: rid(),
+            type: PanelWidgetType.slider,
+            title: '速度',
+            pubTopic: 'cmd/car1',
+            payload: 'SPD_{v}',
+            min: 0,
+            max: 100,
+            unit: '%',
+            x: 12,
+            y: 490,
+            w: 336,
+            h: 62,
+            titleSize: 12,
+            color: 0xFF66BB6A),
       ],
     );
 
@@ -239,11 +288,24 @@ class AppStore extends ChangeNotifier {
       }
       currentPage = j['currentPage'] ?? 0;
       if (currentPage >= pages.length) currentPage = 0;
-      // 一次性升级：老版本（无 schema）补齐遥控器示例页 + 曲线双序列
-      if (j['schema'] == null || (j['schema'] as num) < 2) {
-        _upgradeAllPages(pages);
-        save(); // 立刻写入 schema=2，下次启动不再重复升级
+      // 一次性升级：v2 补遥控器示例页 + 曲线双序列；v3 网格页全部换成自由画布；
+      // v4 把没动过的遥控器示例页换成「遥控车」布局（方向键 + 摇杆 + 小按钮 + 滑杆）
+      final schema = (j['schema'] as num?)?.toInt() ?? 0;
+      var migrated = false;
+      if (schema < 3) {
+        if (schema < 2) _upgradeAllPages(pages);
+        for (final p in pages) {
+          if (p.layout == PanelLayout.grid) {
+            p.layout = PanelLayout.free;
+            p.autoArrangeFromGrid();
+          }
+        }
+        migrated = true;
       }
+      if (schema < 4) {
+        if (_refreshRemoteDemo(pages)) migrated = true;
+      }
+      if (migrated) save(); // 立刻写入新 schema，下次启动不再重复升级
       relays = (j['relays'] as List? ?? [])
           .map((e) => RelayDevice.fromJson(e))
           .toList();
@@ -273,6 +335,26 @@ class AppStore extends ChangeNotifier {
       final defs = defaultPages();
       list.add(defs[1]);
     }
+  }
+
+  /// 把「遥控器」示例页换成遥控车布局。
+  /// 只替换从没被用户加过控件的示例页（用户新增的控件 id 是 w<时间戳>），
+  /// 用户自己加过、删过的页面一律不动，避免覆盖别人的布局。
+  bool _refreshRemoteDemo(List<PanelPage> list) {
+    final idx = list.indexWhere(
+        (p) => p.id == 'page_remote' || p.name == '遥控器' || p.name == '遥控车');
+    if (idx < 0) return false;
+    final p = list[idx];
+    // 用户自己新增的控件 id 一律是 'w<时间戳>'；只要没有这种控件，
+    // 说明这页还是原样示例（最多只是拖动/改过大小），可以放心换成新布局。
+    final untouched = p.widgets.isNotEmpty &&
+        p.widgets.every((w) => !w.id.startsWith('w'));
+    if (!untouched) return false;
+    final demo = defaultPages().firstWhere((e) => e.id == 'page_remote');
+    p.widgets = demo.widgets;
+    p.canvasHeight = demo.canvasHeight;
+    p.layout = demo.layout;
+    return true;
   }
 
   /// 把旧版单线曲线升级成温湿度双序列（用户覆盖安装后能直接看到新功能）
@@ -308,7 +390,7 @@ class AppStore extends ChangeNotifier {
   Future<void> save() async => AppStorage.save(toJson());
 
   Map<String, dynamic> toJson() => {
-        'schema': 2,
+        'schema': 4,
         'config': config.toJson(),
         'darkMode': darkMode,
         'currentPage': currentPage,
@@ -467,7 +549,28 @@ class AppStore extends ChangeNotifier {
 
   void setPageLayout(int i, PanelLayout layout) {
     if (i < 0 || i >= pages.length) return;
-    pages[i].layout = layout;
+    final p = pages[i];
+    final fromGrid = p.layout == PanelLayout.grid;
+    p.layout = layout;
+    // 网格 → 自由画布：先按原来的宽高档位自动摆一遍，避免全部堆在左上角
+    if (layout == PanelLayout.free && fromGrid) p.autoArrangeFromGrid();
+    save();
+    notifyListeners();
+  }
+
+  /// 自由画布：内容超出画布时自动加高
+  void growCanvas(double bottom) {
+    final p = page;
+    if (bottom > p.canvasHeight) {
+      p.canvasHeight = bottom.clamp(420.0, 4000.0).toDouble();
+      save();
+    }
+  }
+
+  /// 按控件自带的宽度/高度档位重新自动排一遍（拖动乱了可以一键复原）
+  void autoArrangePage(int i) {
+    if (i < 0 || i >= pages.length) return;
+    pages[i].autoArrangeFromGrid();
     save();
     notifyListeners();
   }

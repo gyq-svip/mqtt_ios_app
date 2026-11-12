@@ -40,8 +40,9 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
   final List<String> _fields = [
     'title', 'text', 'topic', 'pubTopic', 'payload', 'payloadOn',
     'payloadOff', 'jsonPath', 'valueOn', 'unit', 'filter',
-    'min', 'max', 'decimals', 'maxPoints', 'fontSize',
+    'min', 'max', 'decimals', 'maxPoints', 'fontSize', 'titleSize',
     'w', 'h', 'joyIntervalMs', 'joyTopicX', 'joyTopicY',
+    'dp0', 'dp1', 'dp2', 'dp3', 'dp4',
   ];
   late bool _free;
 
@@ -81,7 +82,16 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
       'joyIntervalMs': w.joyIntervalMs.toString(),
       'joyTopicX': w.joyTopicX,
       'joyTopicY': w.joyTopicY,
+      'titleSize': w.titleSize > 0 ? w.titleSize.toStringAsFixed(0) : '',
     };
+    // 方向键：5 个键的内容拆开编辑
+    final rawParts = w.payload.split('|');
+    final keys = w.dpadKeys();
+    for (int i = 0; i < 5; i++) {
+      vals['dp$i'] = w.payload.isEmpty
+          ? keys[i]
+          : (i < rawParts.length ? rawParts[i] : '');
+    }
     for (final f in _fields) {
       _c[f] = TextEditingController(text: vals[f] ?? '');
     }
@@ -117,6 +127,12 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
     w.joyIntervalMs = int.tryParse(ctl('joyIntervalMs').text) ?? 120;
     w.joyTopicX = ctl('joyTopicX').text.trim();
     w.joyTopicY = ctl('joyTopicY').text.trim();
+    w.titleSize = double.tryParse(ctl('titleSize').text) ?? 0;
+    if (w.type == PanelWidgetType.dpad) {
+      w.payload = [
+        for (int i = 0; i < 5; i++) ctl('dp$i').text.trim(),
+      ].join('|');
+    }
   }
 
   void _save() {
@@ -172,7 +188,8 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
     final publishes = t == PanelWidgetType.switcher ||
         t == PanelWidgetType.button ||
         t == PanelWidgetType.slider ||
-        t == PanelWidgetType.joystick;
+        t == PanelWidgetType.joystick ||
+        t == PanelWidgetType.dpad;
     final usesJson = t == PanelWidgetType.switcher ||
         t == PanelWidgetType.value ||
         t == PanelWidgetType.chart ||
@@ -181,6 +198,7 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
     final isChart = t == PanelWidgetType.chart;
     final isSlider = t == PanelWidgetType.slider;
     final isJoy = t == PanelWidgetType.joystick;
+    final isDpad = t == PanelWidgetType.dpad;
     final isText = t == PanelWidgetType.text;
 
     return Scaffold(
@@ -413,6 +431,44 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
             ],
           ),
 
+          const SizedBox(height: 10),
+          const Text('标题字号（留空 / 自动 = 按卡片大小给默认值）',
+              style: TextStyle(fontSize: 11)),
+          const SizedBox(height: 6),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              for (final v in [0, 11, 12, 14, 16, 18, 22, 28])
+                ChoiceChip(
+                  label: Text(v == 0 ? '自动' : '$v',
+                      style: const TextStyle(fontSize: 10)),
+                  visualDensity: VisualDensity.compact,
+                  selected: (v == 0 && w.titleSize <= 0) ||
+                      (v > 0 && w.titleSize == v.toDouble()),
+                  onSelected: (_) => setState(() {
+                    // 点"自动"就清空输入框，方便看出当前是默认值
+                    w.titleSize = v.toDouble();
+                    ctl('titleSize').text = v == 0 ? '' : '$v';
+                  }),
+                ),
+            ],
+          ),
+          Row(children: [
+            Expanded(
+              child: _tf('titleSize', '自定义标题字号（px，空=自动）',
+                  type: TextInputType.number),
+            ),
+            const SizedBox(width: 8),
+            TextButton(
+              onPressed: () {
+                ctl('titleSize').text = '';
+                setState(() => w.titleSize = 0);
+              },
+              child: const Text('恢复自动', style: TextStyle(fontSize: 11)),
+            ),
+          ]),
+
           if (isGroup) ...[
             _section('分组'),
             _tf('text', '副标题 / 说明'),
@@ -432,6 +488,16 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
           // ---------------- 曲线多序列 ----------------
           if (isChart) ...[
             _section('曲线序列（可加多条线，不同颜色）'),
+            SwitchListTile(
+              title: const Text('显示 Y 轴刻度数值',
+                  style: TextStyle(fontSize: 12)),
+              subtitle: const Text('左侧显示第一条线的刻度，右侧显示第二条线的刻度',
+                  style: TextStyle(fontSize: 10)),
+              value: w.axisLabels,
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              onChanged: (v) => setState(() => w.axisLabels = v),
+            ),
             SwitchListTile(
               title: const Text('多条线共用 Y 轴',
                   style: TextStyle(fontSize: 12)),
@@ -525,10 +591,25 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
               _tf('max', '最大值', type: TextInputType.number),
               _tf('decimals', '小数位', type: TextInputType.number),
             ],
+            if (isDpad) ...[
+              const SizedBox(height: 4),
+              _tf('dp0', '↑ 上键发送', hint: 'UP / FWD'),
+              _tf('dp1', '↓ 下键发送', hint: 'DOWN / BACK'),
+              _tf('dp2', '← 左键发送', hint: 'LEFT'),
+              _tf('dp3', '→ 右键发送', hint: 'RIGHT'),
+              _tf('dp4', '● 中键发送', hint: 'OK / STOP'),
+              _tf('payloadOff', '松开（或换方向）时发送，可选', hint: 'STOP'),
+              Text('遥控车玩法：上下左右填前进/后退/转向指令，松手发 STOP，手一松车就停。',
+                  style: TextStyle(
+                      fontSize: 10,
+                      color: Theme.of(context)
+                          .colorScheme
+                          .onSurface
+                          .withOpacity(0.55))),
+            ],
             if (isJoy) ...[
               _tf('payload', '内容模板（{x} {y} 替换）',
-                  hint: '{"x":{x},"y":{y}}'),
-              _tf('joyTopicX', 'X 轴单独主题（可选）'),
+                  hint: '{"x":{x},"y":{y}}'),              _tf('joyTopicX', 'X 轴单独主题（可选）'),
               _tf('joyTopicY', 'Y 轴单独主题（可选）'),
               SwitchListTile(
                 title: const Text('拖动时持续发送',

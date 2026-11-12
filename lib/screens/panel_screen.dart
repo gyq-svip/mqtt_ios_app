@@ -7,8 +7,6 @@ import '../models.dart';
 import '../widgets/panel_card.dart';
 import 'edit_widget_screen.dart';
 
-const double kDesignWidth = 360;
-
 class PanelScreen extends StatefulWidget {
   const PanelScreen({super.key});
 
@@ -141,18 +139,35 @@ class _PanelScreenState extends State<PanelScreen> {
                           final big = t == PanelWidgetType.chart ||
                               t == PanelWidgetType.log ||
                               t == PanelWidgetType.group ||
-                              t == PanelWidgetType.joystick;
+                              t == PanelWidgetType.joystick ||
+                              t == PanelWidgetType.dpad;
+                          // 自由画布：新控件放到现有控件下方，不跟别人叠在一起
+                          var nx = 12.0;
+                          var ny = 12.0;
+                          if (free) {
+                            for (final o in store.page.widgets) {
+                              final bottom = o.y + o.h + 8;
+                              if (bottom > ny) ny = bottom;
+                            }
+                          }
+                          final square = t == PanelWidgetType.dpad;
+                          final nw = square ? 190.0 : (big ? 336.0 : 104.0);
+                          final nh = square ? 200.0 : (big ? 170.0 : 56.0);
                           final w = PanelWidget(
                             id: 'w${DateTime.now().microsecondsSinceEpoch}',
                             type: t,
                             colSpan: big ? 4 : 2,
                             span: big ? 2 : 1,
                             heightLevel: t == PanelWidgetType.group ? 0 : 2,
-                            w: big ? 336 : 104,
-                            h: big ? 170 : 56,
-                            x: 12,
-                            y: 12,
+                            // 方向键默认不设"松开值"，避免车收到意外的 off
+                            payloadOff:
+                                t == PanelWidgetType.dpad ? '' : 'off',
+                            w: nw,
+                            h: nh,
+                            x: nx,
+                            y: ny,
                           );
+                          if (free) store.growCanvas(ny + nh + 60);
                           Navigator.push(
                             context,
                             MaterialPageRoute(
@@ -192,6 +207,8 @@ class _PanelScreenState extends State<PanelScreen> {
         return Icons.lightbulb_outline;
       case PanelWidgetType.joystick:
         return Icons.sports_esports_outlined;
+      case PanelWidgetType.dpad:
+        return Icons.gamepad_outlined;
       case PanelWidgetType.text:
         return Icons.text_fields;
     }
@@ -200,6 +217,8 @@ class _PanelScreenState extends State<PanelScreen> {
   // ---------------- 页面标签栏 ----------------
   Widget _pageBar(BuildContext context, AppStore store) {
     final cs = Theme.of(context).colorScheme;
+    final page = store.page;
+    final freeMode = page.layout == PanelLayout.free;
     return Container(
       height: 44,
       padding: const EdgeInsets.only(left: 10),
@@ -229,6 +248,25 @@ class _PanelScreenState extends State<PanelScreen> {
             tooltip: '添加新页面',
             icon: Icon(Icons.add, size: 19, color: cs.primary),
             onPressed: () => _addPage(context, store),
+          ),
+          // 一键切换当前页布局：网格 ⇄ 自由画布（切到自由画布会自动排一遍，可任意拖动）
+          IconButton(
+            tooltip: freeMode ? '切换为自动网格' : '切换为自由画布（可任意拖动）',
+            icon: Icon(
+              freeMode ? Icons.dashboard_outlined : Icons.dashboard_customize,
+              size: 19,
+              color: cs.primary,
+            ),
+            onPressed: () {
+              final to = freeMode ? PanelLayout.grid : PanelLayout.free;
+              store.setPageLayout(store.currentPage, to);
+              ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+                duration: const Duration(seconds: 2),
+                content: Text(to == PanelLayout.free
+                    ? '已切换为自由画布：开编辑模式后可拖到任意位置、拖右下角改大小'
+                    : '已切换为自动网格：控件自动排列'),
+              ));
+            },
           ),
           IconButton(
             tooltip: '页面设置',
@@ -373,6 +411,21 @@ class _PanelScreenState extends State<PanelScreen> {
                       labelText: '画布高度（设计像素）', isDense: true),
                   onSubmitted: (v) =>
                       store.setCanvasHeight(i, double.tryParse(v) ?? 900),
+                ),
+                const SizedBox(height: 4),
+                // 拖乱了 / 想回到整齐排列时，一键按各控件的宽高档位重排
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: () {
+                      store.autoArrangePage(i);
+                      setS(() {});
+                    },
+                    icon: const Icon(Icons.auto_awesome_mosaic_outlined,
+                        size: 17),
+                    label: const Text('重新自动排布',
+                        style: TextStyle(fontSize: 12)),
+                  ),
                 ),
               ],
               const SizedBox(height: 14),
