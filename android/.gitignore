@@ -11,3 +11,9 @@ GeneratedPluginRegistrant.java
 key.properties
 **/*.keystore
 **/*.jks
+
+# 本仓库为「私有 + 自用测试」工程：固定签名密钥随仓库提交，
+# 让 CI 与本地出包签名一致，才能直接覆盖安装、不丢配置。
+# 注意：此密钥仅用于测试，切勿用于正式发布的应用。
+!key.properties
+!app/mqtt-panel.jks

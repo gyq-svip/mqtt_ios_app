@@ -26,10 +26,8 @@ jobs:
       - name: Flutter version
         run: flutter --version
 
-      # 补齐 iOS / Android 原生壳（工程里只提交了 lib/，原生目录由 CI 生成）
-      - name: Scaffold native shells
-        run: flutter create .
-
+      # 原生壳（ios/、android/）已提交入库，不要再跑 flutter create，
+      # 否则会覆盖掉 Info.plist 本地网络权限、AndroidManifest 联网权限和固定签名配置。
       - name: Pub get
         run: flutter pub get
 
@@ -68,9 +66,7 @@ jobs:
       - name: Flutter version
         run: flutter --version
 
-      - name: Scaffold native shells
-        run: flutter create .
-
+      # 原生壳已入库，不跑 flutter create（避免覆盖权限/签名配置）
       - name: Pub get
         run: flutter pub get
 
