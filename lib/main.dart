@@ -7,15 +7,22 @@ void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final store = AppStore();
   await store.load();
-  if (store.config.autoConnect) {
-    store.connect();
-  }
   runApp(
     ChangeNotifierProvider.value(
       value: store,
       child: const MyApp(),
     ),
   );
+  // iOS 关键：首次连接必须等 App 首帧渲染完、进入 active 状态之后再发起。
+  // 如果在 runApp 之前就 socket.connect，iOS 14+ 的「本地网络」授权弹窗
+  // 出现时 App 还没完全激活，授权经常不生效，之后每次连接都被系统拒绝。
+  if (store.config.autoConnect) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      Future.delayed(const Duration(milliseconds: 800), () {
+        if (!store.connected) store.connect();
+      });
+    });
+  }
 }
 
 class MyApp extends StatelessWidget {

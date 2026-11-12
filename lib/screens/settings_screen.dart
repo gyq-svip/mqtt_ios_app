@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -17,10 +18,13 @@ class _SettingsScreenState extends State<SettingsScreen> {
   late TextEditingController _cid;
   late TextEditingController _user;
   late TextEditingController _pass;
+  String _probe = '';
+  String _localIps = '';
 
   @override
   void initState() {
     super.initState();
+    _loadIps();
     final c = Provider.of<AppStore>(context, listen: false).config;
     _host = TextEditingController(text: c.host);
     _port = TextEditingController(text: c.port.toString());
@@ -35,6 +39,37 @@ class _SettingsScreenState extends State<SettingsScreen> {
       c.dispose();
     }
     super.dispose();
+  }
+
+  Future<void> _loadIps() async {
+    try {
+      final list = await NetworkInterface.list(
+          type: InternetAddressType.IPv4, includeLoopback: false);
+      final ips = list.expand((i) => i.addresses).map((a) => a.address).toList();
+      if (mounted) setState(() => _localIps = ips.isEmpty ? '未取到' : ips.join('  '));
+    } catch (e) {
+      if (mounted) setState(() => _localIps = '读取失败：$e');
+    }
+  }
+
+  /// 绕过 MQTT 协议，直接测 TCP 能不能通。
+  /// 通 → 权限/网络没问题，问题在 MQTT 握手；不通 errno=1 → 本地网络权限。
+  Future<void> _probeTcp(AppStore store) async {
+    final host = _host.text.trim();
+    final port = int.tryParse(_port.text.trim()) ?? 1883;
+    setState(() => _probe = '正在测试 $host:$port …');
+    try {
+      final s = await Socket.connect(host, port,
+          timeout: const Duration(seconds: 5));
+      s.destroy();
+      setState(() => _probe = '✓ TCP 可达 $host:$port\n'
+          '网络与本地网络权限都正常；若 MQTT 仍连不上，是协议/Broker 层的问题');
+    } on SocketException catch (e) {
+      final raw = '${e.message} errno=${e.osError?.errorCode ?? '?'}';
+      setState(() => _probe = '✗ TCP 失败：$raw\n${store.friendlyError(raw)}');
+    } catch (e) {
+      setState(() => _probe = '✗ $e');
+    }
   }
 
   Widget _head(String t) => Padding(
@@ -105,6 +140,33 @@ class _SettingsScreenState extends State<SettingsScreen> {
           },
           icon: const Icon(Icons.save, size: 17),
           label: const Text('保存并应用配置'),
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: () => _probeTcp(store),
+          icon: const Icon(Icons.network_check, size: 17),
+          label: const Text('测试 TCP 连通性（诊断用）'),
+        ),
+        if (_probe.isNotEmpty)
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.only(top: 8),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: (_probe.startsWith('✓')
+                      ? Colors.green
+                      : Colors.orange)
+                  .withOpacity(0.10),
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: Text(_probe, style: const TextStyle(fontSize: 12)),
+          ),
+        Padding(
+          padding: const EdgeInsets.only(top: 10),
+          child: Text('本机 IP：$_localIps',
+              style: TextStyle(
+                  fontSize: 11,
+                  color: Theme.of(context).colorScheme.onSurface.withOpacity(0.55))),
         ),
 
         // ---- 外观 ----

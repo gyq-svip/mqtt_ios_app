@@ -56,8 +56,8 @@ class AppStore extends ChangeNotifier {
     _retryTimer = null;
   }
 
-  /// 把 socket 错误翻译成可执行的提示
-  String _friendlyError(String raw) {
+  /// 把 socket 错误翻译成可执行的提示（公开给设置页的 TCP 自检复用）
+  String friendlyError(String raw) {
     final s = raw.toLowerCase();
     if (s.contains('operation not permitted') ||
         s.contains('errno = 1') ||
@@ -482,7 +482,7 @@ class AppStore extends ChangeNotifier {
       _mqtt.subscribe('broker/status');
     } else {
       status = '连接失败';
-      lastError = _friendlyError(_mqtt.lastError);
+      lastError = friendlyError(_mqtt.lastError);
       _addLog('sys', 'broker', '连接失败：${_mqtt.lastError} → $lastError');
       _scheduleRetry();
     }
