@@ -22,9 +22,11 @@ concurrency:
 jobs:
   build-ios:
     name: iOS (unsigned IPA)
-    # 不用 macos-latest：arm64 最新镜像池高峰期常排队超时被取消。
-    # 固定到 macos-14（独立镜像池，Flutter 3.24.5 / Xcode 15 已验证可用）。
-    runs-on: macos-14
+    # ⚠️ macos-14 镜像已于 2026-11-02 正式退役：任务会以
+    # "The configuration 'macos-14-arm64-us-xl' is not supported" 秒取消。
+    # 必须用 macos-15（arm64）。别用 macos-latest：它现在指向 macos-26/Xcode 26，
+    # Flutter 3.24.5 那套工具链在新 Xcode 上大概率编不过。
+    runs-on: macos-15
     steps:
       - uses: actions/checkout@v4
 
