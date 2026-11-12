@@ -1,21 +1,21 @@
-// 纯 CustomPainter 自绘折线图，不依赖任何第三方图表库。
+// 多序列折线图（纯 CustomPainter 自绘，无第三方图表库）
 import 'package:flutter/material.dart';
 import '../models.dart';
 
-class ChartPainter extends CustomPainter {
+class ChartLine {
+  final String label;
   final List<DataPoint> points;
+  final Color color;
   final double minV;
   final double maxV;
-  final Color color;
+  const ChartLine(this.label, this.points, this.color, this.minV, this.maxV);
+}
+
+class ChartPainter extends CustomPainter {
+  final List<ChartLine> lines;
   final bool dark;
 
-  ChartPainter({
-    required this.points,
-    required this.minV,
-    required this.maxV,
-    required this.color,
-    required this.dark,
-  });
+  const ChartPainter({required this.lines, required this.dark});
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -25,31 +25,25 @@ class ChartPainter extends CustomPainter {
     final gridPaint = Paint()
       ..color = gridColor
       ..strokeWidth = 1;
-    const left = 38.0;
-    const top = 10.0;
-    final right = size.width - 8;
-    final bottom = size.height - 20;
+    const left = 6.0;
+    const top = 8.0;
+    final right = size.width - 6;
+    final bottom = size.height - 6;
     final w = right - left;
     final h = bottom - top;
     if (w <= 0 || h <= 0) return;
 
-    // 横向网格 + Y 轴刻度
-    final labelStyle = TextStyle(
-      color: dark ? Colors.white54 : Colors.black54,
-      fontSize: 10,
-    );
     for (int i = 0; i <= 4; i++) {
       final y = top + h * i / 4;
       canvas.drawLine(Offset(left, y), Offset(right, y), gridPaint);
-      final val = maxV - (maxV - minV) * i / 4;
-      final tp = TextPainter(
-        text: TextSpan(text: _fmt(val), style: labelStyle),
-        textDirection: TextDirection.ltr,
-      )..layout();
-      tp.paint(canvas, Offset(2, y - tp.height / 2));
+    }
+    for (int i = 0; i <= 4; i++) {
+      final x = left + w * i / 4;
+      canvas.drawLine(Offset(x, top), Offset(x, bottom), gridPaint);
     }
 
-    if (points.isEmpty) {
+    final hasData = lines.any((l) => l.points.isNotEmpty);
+    if (!hasData) {
       final tp = TextPainter(
         text: TextSpan(
           text: '等待数据…',
@@ -58,86 +52,88 @@ class ChartPainter extends CustomPainter {
         ),
         textDirection: TextDirection.ltr,
       )..layout();
-      tp.paint(canvas, Offset((size.width - tp.width) / 2, (size.height - tp.height) / 2));
+      tp.paint(canvas,
+          Offset((size.width - tp.width) / 2, (size.height - tp.height) / 2));
       return;
     }
 
-    double lo = minV;
-    double hi = maxV;
-    if (hi - lo < 0.0001) {
-      hi = lo + 1;
-    }
+    final maxLen = lines
+        .map((l) => l.points.length)
+        .fold<int>(0, (a, b) => b > a ? b : a);
+    if (maxLen <= 0) return;
+    final denom = (maxLen - 1) < 1 ? 1 : (maxLen - 1);
 
-    Offset pt(int i) {
-      final x = points.length == 1
-          ? right
-          : left + w * i / (points.length - 1);
-      final v = points[i].v;
-      final norm = ((v - lo) / (hi - lo)).clamp(0.0, 1.0);
-      return Offset(x, bottom - h * norm);
-    }
+    for (final line in lines) {
+      if (line.points.isEmpty) continue;
+      var lo = line.minV;
+      var hi = line.maxV;
+      if (hi - lo < 0.0001) hi = lo + 1;
 
-    final path = Path();
-    for (int i = 0; i < points.length; i++) {
-      final p = pt(i);
-      if (i == 0) {
-        path.moveTo(p.dx, p.dy);
-      } else {
-        path.lineTo(p.dx, p.dy);
+      final len = line.points.length;
+      final shift = maxLen - len;
+      final path = Path();
+      Offset first = Offset.zero;
+      for (int i = 0; i < len; i++) {
+        final x = maxLen == 1 ? right : left + w * (i + shift) / denom;
+        final norm = ((line.points[i].v - lo) / (hi - lo)).clamp(0.0, 1.0);
+        final q = Offset(x, bottom - h * norm);
+        if (i == 0) {
+          first = q;
+          path.moveTo(q.dx, q.dy);
+        } else {
+          path.lineTo(q.dx, q.dy);
+        }
       }
-    }
 
-    // 渐变填充
-    final fill = Path.from(path)
-      ..lineTo(pt(points.length - 1).dx, bottom)
-      ..lineTo(pt(0).dx, bottom)
-      ..close();
-    canvas.drawPath(
-      fill,
-      Paint()
-        ..shader = LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [color.withOpacity(0.35), color.withOpacity(0.02)],
-        ).createShader(Rect.fromLTRB(left, top, right, bottom)),
-    );
+      if (len > 1) {
+        final fill = Path.from(path)
+          ..lineTo(right, bottom)
+          ..lineTo(first.dx, bottom)
+          ..close();
+        canvas.drawPath(
+          fill,
+          Paint()
+            ..color = line.color.withOpacity(0.10)
+            ..style = PaintingStyle.fill,
+        );
+      }
 
-    // 折线
-    canvas.drawPath(
-      path,
-      Paint()
-        ..color = color
-        ..strokeWidth = 2.2
-        ..style = PaintingStyle.stroke
-        ..strokeJoin = StrokeJoin.round
-        ..strokeCap = StrokeCap.round,
-    );
-
-    // 末点高亮
-    final last = pt(points.length - 1);
-    canvas.drawCircle(last, 4.0, Paint()..color = color);
-    canvas.drawCircle(
-        last,
-        4.0,
+      canvas.drawPath(
+        path,
         Paint()
-          ..color = color.withOpacity(0.3)
-          ..strokeWidth = 6
-          ..style = PaintingStyle.stroke);
-  }
+          ..color = line.color
+          ..strokeWidth = 2.0
+          ..style = PaintingStyle.stroke
+          ..strokeJoin = StrokeJoin.round
+          ..strokeCap = StrokeCap.round,
+      );
 
-  String _fmt(double v) {
-    if (v.abs() >= 100) return v.toStringAsFixed(0);
-    return v.toStringAsFixed(1);
+      final norm = ((line.points.last.v - lo) / (hi - lo)).clamp(0.0, 1.0);
+      canvas.drawCircle(
+          Offset(right, bottom - h * norm), 3.2, Paint()..color = line.color);
+    }
   }
 
   @override
-  bool shouldRepaint(covariant ChartPainter oldDelegate) =>
-      oldDelegate.points.length != points.length ||
-      oldDelegate.minV != minV ||
-      oldDelegate.maxV != maxV ||
-      oldDelegate.color != color ||
-      oldDelegate.dark != dark ||
-      (points.isNotEmpty &&
-          oldDelegate.points.isNotEmpty &&
-          oldDelegate.points.last.v != points.last.v);
+  bool shouldRepaint(covariant ChartPainter oldDelegate) {
+    if (oldDelegate.lines.length != lines.length || oldDelegate.dark != dark) {
+      return true;
+    }
+    for (int i = 0; i < lines.length; i++) {
+      final a = oldDelegate.lines[i];
+      final b = lines[i];
+      if (a.points.length != b.points.length ||
+          a.color != b.color ||
+          a.minV != b.minV ||
+          a.maxV != b.maxV) {
+        return true;
+      }
+      if (b.points.isNotEmpty &&
+          a.points.isNotEmpty &&
+          a.points.last.v != b.points.last.v) {
+        return true;
+      }
+    }
+    return false;
+  }
 }

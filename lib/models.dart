@@ -1,5 +1,4 @@
-// 数据模型：Broker 配置 / 通用面板控件 / 时序点 / 日志
-// 全部支持 JSON 序列化，便于本地持久化与导入导出。
+// 数据模型：Broker 配置 / 多页面面板 / 通用控件 / 曲线序列 / 状态规则 / 时序点 / 日志
 import 'dart:convert';
 
 /// MQTT Broker 连接配置
@@ -39,16 +38,71 @@ class MqttConfig {
       );
 }
 
-/// 面板控件类型：所有开发模块都能用这几类自由拼装
+/// 页面布局模式
+enum PanelLayout { grid, free }
+
+/// 一个页面（比如「主面板」「红外遥控器」），可各自选网格或自由画布
+class PanelPage {
+  String id;
+  String name;
+  int icon;
+  PanelLayout layout;
+  double canvasHeight; // 自由画布高度（设计像素）
+  bool snap; // 拖动时吸附到网格
+  double grid; // 网格步长
+  List<PanelWidget> widgets;
+
+  PanelPage({
+    required this.id,
+    this.name = '新页面',
+    this.icon = 0,
+    this.layout = PanelLayout.free,
+    this.canvasHeight = 900,
+    this.snap = true,
+    this.grid = 8,
+    List<PanelWidget>? widgets,
+  }) : widgets = widgets ?? [];
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'icon': icon,
+        'layout': layout.name,
+        'canvasHeight': canvasHeight,
+        'snap': snap,
+        'grid': grid,
+        'widgets': widgets.map((e) => e.toJson()).toList(),
+      };
+
+  factory PanelPage.fromJson(Map<String, dynamic> j) => PanelPage(
+        id: j['id'] ?? 'p${DateTime.now().microsecondsSinceEpoch}',
+        name: j['name'] ?? '新页面',
+        icon: j['icon'] ?? 0,
+        layout: PanelLayout.values.firstWhere(
+          (e) => e.name == j['layout'],
+          orElse: () => PanelLayout.grid,
+        ),
+        canvasHeight: (j['canvasHeight'] as num?)?.toDouble() ?? 900,
+        snap: j['snap'] ?? true,
+        grid: (j['grid'] as num?)?.toDouble() ?? 8,
+        widgets: (j['widgets'] as List? ?? [])
+            .map((e) => PanelWidget.fromJson(e))
+            .toList(),
+      );
+}
+
+/// 控件类型
 enum PanelWidgetType {
-  group, // 分组标题（纯布局）
-  switcher, // 开关：订阅状态主题 + 发布命令
-  button, // 按钮：点一下发指定主题+内容
-  value, // 数值显示：订阅主题显示最新值
-  chart, // 曲线：订阅数值主题画历史折线
-  log, // 日志窗口：显示全局消息流
-  slider, // 滑杆：发数值命令
+  group, // 分组标题
+  switcher, // 开关
+  button, // 按钮
+  value, // 数值显示
+  chart, // 曲线图（支持多序列）
+  log, // 日志窗口
+  slider, // 滑杆
   indicator, // 状态指示灯
+  joystick, // 摇杆（双轴）
+  text, // 文本 / 状态
 }
 
 String widgetTypeName(PanelWidgetType t) {
@@ -68,43 +122,141 @@ String widgetTypeName(PanelWidgetType t) {
     case PanelWidgetType.slider:
       return '滑杆';
     case PanelWidgetType.indicator:
-      return '状态指示灯';
+      return '状态灯';
+    case PanelWidgetType.joystick:
+      return '摇杆';
+    case PanelWidgetType.text:
+      return '文本/状态';
   }
 }
 
-/// 一个可自定义控件。所有字段都能在编辑器里改，绑定到任意 MQTT 主题。
+/// 曲线里的一条线（一个订阅 + 颜色）
+class ChartSeries {
+  String label;
+  String topic;
+  String jsonPath;
+  String unit;
+  int color;
+  double min; // 独立 Y 轴下限
+  double max; // 独立 Y 轴上限
+  bool autoRange;
+
+  ChartSeries({
+    this.label = '',
+    this.topic = '',
+    this.jsonPath = '',
+    this.unit = '',
+    this.color = 0xFFFFA726,
+    this.min = 0,
+    this.max = 100,
+    this.autoRange = true,
+  });
+
+  Map<String, dynamic> toJson() => {
+        'label': label,
+        'topic': topic,
+        'jsonPath': jsonPath,
+        'unit': unit,
+        'color': color,
+        'min': min,
+        'max': max,
+        'autoRange': autoRange,
+      };
+
+  factory ChartSeries.fromJson(Map<String, dynamic> j) => ChartSeries(
+        label: j['label'] ?? '',
+        topic: j['topic'] ?? '',
+        jsonPath: j['jsonPath'] ?? '',
+        unit: j['unit'] ?? '',
+        color: j['color'] ?? 0xFFFFA726,
+        min: (j['min'] as num?)?.toDouble() ?? 0,
+        max: (j['max'] as num?)?.toDouble() ?? 100,
+        autoRange: j['autoRange'] ?? true,
+      );
+}
+
+/// 状态规则：把收到的值映射成显示文案 + 颜色
+class ValueRule {
+  String match; // 精确值；填 * 表示默认
+  String text; // 显示文案，支持 {v} 占位
+  int color;
+
+  ValueRule({this.match = '', this.text = '', this.color = 0});
+
+  Map<String, dynamic> toJson() =>
+      {'match': match, 'text': text, 'color': color};
+
+  factory ValueRule.fromJson(Map<String, dynamic> j) => ValueRule(
+        match: j['match'] ?? '',
+        text: j['text'] ?? '',
+        color: j['color'] ?? 0,
+      );
+}
+
+/// 一个可自定义控件
 class PanelWidget {
   String id;
   PanelWidgetType type;
   String title;
-  int span; // 1=半行  2=整行
-  int color; // ARGB，0=用默认主题色
-  int icon; // IconData.codePoint，0=用类型默认图标
+
+  // 网格布局参数
+  int span; // 1=半行 2=整行
+  int heightLevel; // 0=超小 1=小 2=标准 3=大 4=超大
+
+  // 自由画布参数（设计像素，画布基准宽 360）
+  double x;
+  double y;
+  double w;
+  double h;
+
+  int color; // ARGB，0=默认主题色
+  int icon; // 图标索引，0=类型默认
 
   String topic; // 订阅主题
   String pubTopic; // 发布主题
-  String payload; // 按钮内容 / 滑杆模板（{v} 会被数值替换）
-  String payloadOn; // 开关开
-  String payloadOff; // 开关关
-  String jsonPath; // 从 JSON 里取值，如 a 或 data.temp；留空取原始
-  String valueOn; // 判定"开"的值，默认 1（也兼容 true/on）
-  String unit; // 单位
-  String text; // 分组标题的副标题 / 备注
-  String filter; // 日志过滤（主题前缀或关键字，留空全部）
+  String payload; // 按钮内容 / 模板 {v} {x} {y}
+  String payloadOn;
+  String payloadOff;
+  String jsonPath;
+  String valueOn;
+  String unit;
+  String text; // 文本内容 / 模板 {v}
+  String filter;
 
-  double min; // 曲线 Y 轴下限 / 滑杆最小
-  double max; // 曲线 Y 轴上限 / 滑杆最大
-  bool autoRange; // 曲线自动缩放 Y 轴
-  int decimals; // 数值小数位
-  int maxPoints; // 曲线保留点数
+  double min;
+  double max;
+  bool autoRange;
+  int decimals;
+  int maxPoints;
   int qos;
   bool retain;
+
+  // 曲线多序列（为空则回退用 topic 单序列）
+  List<ChartSeries> series;
+  bool sharedAxis; // 多条线共用 Y 轴
+
+  // 状态文本规则
+  List<ValueRule> rules;
+  double fontSize;
+  int align; // 0左 1中 2右
+
+  // 摇杆
+  bool joySendContinuous; // 拖动持续发送，否则松手才发
+  int joyIntervalMs; // 持续发送节流
+  bool joyReturnCenter; // 松手回中
+  String joyTopicX; // 可选：X 轴单独主题
+  String joyTopicY;
 
   PanelWidget({
     required this.id,
     this.type = PanelWidgetType.button,
     this.title = '',
     this.span = 1,
+    this.heightLevel = 2,
+    this.x = 0,
+    this.y = 0,
+    this.w = 160,
+    this.h = 100,
     this.color = 0,
     this.icon = 0,
     this.topic = '',
@@ -124,13 +276,29 @@ class PanelWidget {
     this.maxPoints = 120,
     this.qos = 0,
     this.retain = false,
-  });
+    List<ChartSeries>? series,
+    this.sharedAxis = false,
+    List<ValueRule>? rules,
+    this.fontSize = 14,
+    this.align = 1,
+    this.joySendContinuous = true,
+    this.joyIntervalMs = 120,
+    this.joyReturnCenter = true,
+    this.joyTopicX = '',
+    this.joyTopicY = '',
+  })  : series = series ?? [],
+        rules = rules ?? [];
 
   Map<String, dynamic> toJson() => {
         'id': id,
         'type': type.name,
         'title': title,
         'span': span,
+        'heightLevel': heightLevel,
+        'x': x,
+        'y': y,
+        'w': w,
+        'h': h,
         'color': color,
         'icon': icon,
         'topic': topic,
@@ -150,6 +318,16 @@ class PanelWidget {
         'maxPoints': maxPoints,
         'qos': qos,
         'retain': retain,
+        'series': series.map((e) => e.toJson()).toList(),
+        'sharedAxis': sharedAxis,
+        'rules': rules.map((e) => e.toJson()).toList(),
+        'fontSize': fontSize,
+        'align': align,
+        'joySendContinuous': joySendContinuous,
+        'joyIntervalMs': joyIntervalMs,
+        'joyReturnCenter': joyReturnCenter,
+        'joyTopicX': joyTopicX,
+        'joyTopicY': joyTopicY,
       };
 
   factory PanelWidget.fromJson(Map<String, dynamic> j) => PanelWidget(
@@ -160,6 +338,11 @@ class PanelWidget {
         ),
         title: j['title'] ?? '',
         span: j['span'] ?? 1,
+        heightLevel: j['heightLevel'] ?? 2,
+        x: (j['x'] as num?)?.toDouble() ?? 0,
+        y: (j['y'] as num?)?.toDouble() ?? 0,
+        w: (j['w'] as num?)?.toDouble() ?? 160,
+        h: (j['h'] as num?)?.toDouble() ?? 100,
         color: j['color'] ?? 0,
         icon: j['icon'] ?? 0,
         topic: j['topic'] ?? '',
@@ -179,12 +362,32 @@ class PanelWidget {
         maxPoints: j['maxPoints'] ?? 120,
         qos: j['qos'] ?? 0,
         retain: j['retain'] ?? false,
+        series: (j['series'] as List? ?? [])
+            .map((e) => ChartSeries.fromJson(e))
+            .toList(),
+        sharedAxis: j['sharedAxis'] ?? false,
+        rules: (j['rules'] as List? ?? [])
+            .map((e) => ValueRule.fromJson(e))
+            .toList(),
+        fontSize: (j['fontSize'] as num?)?.toDouble() ?? 14,
+        align: j['align'] ?? 1,
+        joySendContinuous: j['joySendContinuous'] ?? true,
+        joyIntervalMs: j['joyIntervalMs'] ?? 120,
+        joyReturnCenter: j['joyReturnCenter'] ?? true,
+        joyTopicX: j['joyTopicX'] ?? '',
+        joyTopicY: j['joyTopicY'] ?? '',
       );
+
+  /// 网格模式下的高度
+  double gridHeight() {
+    const levels = [56.0, 78.0, 104.0, 150.0, 210.0];
+    return levels[heightLevel.clamp(0, 4).toInt()];
+  }
 }
 
 /// 曲线上的一个数据点
 class DataPoint {
-  final int ts; // 毫秒时间戳
+  final int ts;
   final double v;
   const DataPoint(this.ts, this.v);
 
@@ -196,93 +399,75 @@ class DataPoint {
 /// 一条通信日志（收 / 发 / 系统）
 class LogEntry {
   final int ts;
-  final String dir; // in / out / sys
+  final String dir;
   final String topic;
   final String payload;
   const LogEntry(this.ts, this.dir, this.topic, this.payload);
 }
 
-/// 旧版设备模型（保留兼容旧的导入导出配置）
+/// 旧版配置兼容
 class RelayDevice {
   String id;
   String name;
   List<bool> state;
-
   RelayDevice({required this.id, this.name = '', List<bool>? state})
       : state = state ?? [false, false, false, false];
-
   void setField(int ch, bool on) {
     if (ch >= 0 && ch < 4) state[ch] = on;
   }
-
   void setState(Map<String, dynamic> j) {
     if (j.containsKey('a')) state[0] = j['a'] == 1 || j['a'] == true;
     if (j.containsKey('b')) state[1] = j['b'] == 1 || j['b'] == true;
     if (j.containsKey('c')) state[2] = j['c'] == 1 || j['c'] == true;
     if (j.containsKey('d')) state[3] = j['d'] == 1 || j['d'] == true;
   }
-
   Map<String, dynamic> toJson() => {'id': id, 'name': name, 'state': state};
-
   factory RelayDevice.fromJson(Map<String, dynamic> j) => RelayDevice(
-        id: j['id'],
-        name: j['name'] ?? '',
-        state: List<bool>.from((j['state'] as List? ?? [false, false, false, false])
-            .map((e) => e == 1 || e == true)),
-      );
+      id: j['id'],
+      name: j['name'] ?? '',
+      state: List<bool>.from((j['state'] as List? ?? [false, false, false, false])
+          .map((e) => e == 1 || e == true)));
 }
 
 class MonitorItem {
-  String name;
-  String topic;
-  String unit;
-  String jsonPath;
-
-  MonitorItem({this.name = '', this.topic = '', this.unit = '', this.jsonPath = ''});
-
+  String name, topic, unit, jsonPath;
+  MonitorItem(
+      {this.name = '', this.topic = '', this.unit = '', this.jsonPath = ''});
   Map<String, dynamic> toJson() =>
       {'name': name, 'topic': topic, 'unit': unit, 'jsonPath': jsonPath};
-
   factory MonitorItem.fromJson(Map<String, dynamic> j) => MonitorItem(
-        name: j['name'] ?? '',
-        topic: j['topic'] ?? '',
-        unit: j['unit'] ?? '',
-        jsonPath: j['jsonPath'] ?? '',
-      );
+      name: j['name'] ?? '',
+      topic: j['topic'] ?? '',
+      unit: j['unit'] ?? '',
+      jsonPath: j['jsonPath'] ?? '');
 }
 
 class CustomAction {
-  String label;
-  String topic;
-  String payload;
+  String label, topic, payload;
   int qos;
   bool retain;
-
   CustomAction(
       {this.label = '',
       this.topic = '',
       this.payload = '',
       this.qos = 0,
       this.retain = false});
-
   Map<String, dynamic> toJson() => {
         'label': label,
         'topic': topic,
         'payload': payload,
         'qos': qos,
-        'retain': retain,
+        'retain': retain
       };
-
   factory CustomAction.fromJson(Map<String, dynamic> j) => CustomAction(
-        label: j['label'] ?? '',
-        topic: j['topic'] ?? '',
-        payload: j['payload'] ?? '',
-        qos: j['qos'] ?? 0,
-        retain: j['retain'] ?? false,
-      );
+      label: j['label'] ?? '',
+      topic: j['topic'] ?? '',
+      payload: j['payload'] ?? '',
+      qos: j['qos'] ?? 0,
+      retain: j['retain'] ?? false);
 }
 
-/// 从原始 payload 里按 jsonPath 提取值（支持 a.b.c 层级）
+/// 从 payload 里按 jsonPath 提取值
 String extractValue(String raw, String jsonPath) {
   if (jsonPath.trim().isEmpty) return raw;
   try {
@@ -306,7 +491,6 @@ String extractValue(String raw, String jsonPath) {
 String extractMonitorValue(MonitorItem m, String raw) =>
     extractValue(raw, m.jsonPath);
 
-/// 判定状态值是不是"开"
 bool isOnValue(String raw, String onValue) {
   final s = raw.trim().toLowerCase();
   final on = onValue.trim().toLowerCase();
@@ -322,4 +506,29 @@ double? parseDouble(String raw, String jsonPath) {
   final s = extractValue(raw, jsonPath).trim();
   return double.tryParse(s) ??
       double.tryParse(RegExp(r'-?\d+(\.\d+)?').firstMatch(s)?.group(0) ?? '');
+}
+
+/// 应用状态规则，返回 (文案, 颜色)；color=0 表示用控件默认色
+({String text, int color}) applyRules(
+    List<ValueRule> rules, String value, String template) {
+  var fallback = template.replaceAll('{v}', value);
+  if (fallback.isEmpty) fallback = value;
+  for (final r in rules) {
+    if (r.match == '*') continue;
+    if (r.match.trim() == value.trim()) {
+      return (
+        text: r.text.replaceAll('{v}', value),
+        color: r.color,
+      );
+    }
+  }
+  for (final r in rules) {
+    if (r.match == '*') {
+      return (
+        text: r.text.replaceAll('{v}', value),
+        color: r.color,
+      );
+    }
+  }
+  return (text: fallback, color: 0);
 }

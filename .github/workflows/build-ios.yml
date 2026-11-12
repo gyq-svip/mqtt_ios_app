@@ -35,15 +35,16 @@ jobs:
       - name: Build unsigned iOS app
         run: flutter build ios --release --no-codesign --no-tree-shake-icons
 
-      # 把 .app 打包成 .ipa
+      # 把 .app 打包成标准 IPA：顶层必须是 Payload/Runner.app/
+      # （不能 cd 进 Payload 再 zip，那样顶层会变成 Runner.app/，Sideloadly 签名时会读不到 Info.plist / 权限失效）
       - name: Package IPA
         run: |
           cd build/ios/iphoneos
+          rm -rf Payload
           mkdir -p Payload
           cp -r Runner.app Payload/
           mkdir -p "$GITHUB_WORKSPACE/build/ios/ipa"
-          cd Payload
-          zip -r "$GITHUB_WORKSPACE/build/ios/ipa/MQTTController.ipa" .
+          zip -q -r "$GITHUB_WORKSPACE/build/ios/ipa/MQTTController.ipa" Payload
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
