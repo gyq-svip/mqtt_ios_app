@@ -13,10 +13,18 @@ on:
 permissions:
   contents: write
 
+# 同一分支只保留最新一次构建：避免 push 频繁时排队堆积、
+# 旧任务排队 15 分钟被系统取消后还给用户发一堆失败通知。
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build-ios:
     name: iOS (unsigned IPA)
-    runs-on: macos-latest
+    # 不用 macos-latest：arm64 最新镜像池高峰期常排队超时被取消。
+    # 固定到 macos-14（独立镜像池，Flutter 3.24.5 / Xcode 15 已验证可用）。
+    runs-on: macos-14
     steps:
       - uses: actions/checkout@v4
 
