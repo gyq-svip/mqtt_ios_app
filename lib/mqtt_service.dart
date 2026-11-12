@@ -8,6 +8,9 @@ import 'models.dart';
 class MqttService {
   MqttServerClient? _client;
 
+  /// 最近一次连接失败的原始错误（给上层显示/翻译成人话）
+  String lastError = '';
+
   /// 收到消息回调：topic + payload
   void Function(String topic, String payload)? onMessage;
 
@@ -20,6 +23,7 @@ class MqttService {
   bool get _hasUpdates => _client?.updates != null;
 
   Future<bool> connect(MqttConfig cfg) async {
+    lastError = '';
     _client = MqttServerClient(
       cfg.host,
       cfg.clientId.isEmpty
@@ -51,13 +55,23 @@ class MqttService {
     _client!.connectionMessage = conn;
 
     try {
-      await _client!.connect();
+      // iOS 首次弹「本地网络」授权时，socket 可能一直挂起；给个 10 秒上限，
+      // 超时后由上层自动重试（用户点「允许」后下一次就能连上）。
+      await _client!.connect().timeout(
+        const Duration(seconds: 10),
+        onTimeout: () => null,
+      );
     } catch (e) {
+      lastError = e.toString();
       _client!.disconnect();
       return false;
     }
 
-    if (_client!.connectionStatus?.state != MqttConnectionState.connected) {
+    final st = _client!.connectionStatus;
+    if (st?.state != MqttConnectionState.connected) {
+      lastError = lastError.isEmpty
+          ? 'MQTT 状态 ${st?.state ?? '未知'} / 返回码 ${st?.returnCode ?? '未知'}'
+          : lastError;
       _client!.disconnect();
       return false;
     }

@@ -1,4 +1,5 @@
 // 全局状态：多页面面板 + MQTT 通信 + 曲线历史 + 全局日志
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'models.dart';
@@ -24,11 +25,64 @@ class AppStore extends ChangeNotifier {
   String status = '未连接';
   bool connected = false;
 
+  /// 最近一次连接失败的原因（已翻译成中文提示）
+  String lastError = '';
+  String retryHint = '';
+
   final MqttService _mqtt = MqttService();
+
+  // ---- 自动重试：iOS 的「本地网络」弹窗会让第一次连接失败，
+  //      用户点「允许」后必须再连一次，否则会一直显示"连接失败"。
+  Timer? _retryTimer;
+  int _retryCount = 0;
+  bool _connecting = false;
+  bool _manualDisconnect = false;
+  static const int _maxRetry = 30;
+  static const Duration _retryGap = Duration(seconds: 5);
 
   AppStore() {
     _mqtt.onMessage = _onMessage;
     _mqtt.onStatus = _onStatus;
+  }
+
+  @override
+  void dispose() {
+    _retryTimer?.cancel();
+    super.dispose();
+  }
+
+  void _cancelRetry() {
+    _retryTimer?.cancel();
+    _retryTimer = null;
+  }
+
+  /// 把 socket 错误翻译成可执行的提示
+  String _friendlyError(String raw) {
+    final s = raw.toLowerCase();
+    if (s.contains('operation not permitted') ||
+        s.contains('errno = 1') ||
+        s.contains('errno: 1')) {
+      return '本地网络权限未生效：设置 → 隐私与安全性 → 本地网络 → 打开本 App；'
+          '然后杀掉 App 后台重开（点允许后会自动重连）';
+    }
+    if (s.contains('connection refused') || s.contains('errno = 61') || s.contains('errno: 61')) {
+      return 'Broker 拒绝了连接：检查 192.168.71.89:1883 上的 MQTT 服务是否启动';
+    }
+    if (s.contains('no route to host') || s.contains('network is unreachable') ||
+        s.contains('errno = 51') || s.contains('errno = 65') ||
+        s.contains('errno: 51') || s.contains('errno: 65')) {
+      return '网络不可达：手机可能与网关不在同一 WiFi，'
+          '手机 IP 应为 192.168.71.x（可扫诊断页二维码查看）';
+    }
+    if (s.contains('timed out') || s.contains('timeout') ||
+        s.contains('errno = 60') || s.contains('errno: 60')) {
+      return '连接超时：多为手机与网关不同网段，或被本地网络权限拦截；'
+          '确认手机 WiFi 是 192.168.71.x 且已允许本地网络';
+    }
+    if (s.contains('host is down') || s.contains('errno = 64')) {
+      return '网关不在线：确认 192.168.71.89 设备已通电并连上 WiFi';
+    }
+    return raw.isEmpty ? '未知原因（见调试页日志）' : raw;
   }
 
   PanelPage get page => pages.isEmpty
@@ -403,11 +457,24 @@ class AppStore extends ChangeNotifier {
       };
 
   // ---------------- 连接 / 订阅 ----------------
-  Future<void> connect() async {
+  /// manual=true 表示用户手动点连接，重置重试计数并立即连
+  Future<void> connect({bool manual = false}) async {
+    if (manual) {
+      _manualDisconnect = false;
+      _retryCount = 0;
+    }
+    if (_connecting) return;
+    _connecting = true;
+    _cancelRetry();
     status = '连接中…';
+    retryHint = '';
     notifyListeners();
     final ok = await _mqtt.connect(config);
+    _connecting = false;
     if (ok) {
+      lastError = '';
+      retryHint = '';
+      _retryCount = 0;
       _addLog('sys', 'broker', '已连接 ${config.host}:${config.port}');
       for (final t in subscribeTopics()) {
         _mqtt.subscribe(t);
@@ -415,9 +482,27 @@ class AppStore extends ChangeNotifier {
       _mqtt.subscribe('broker/status');
     } else {
       status = '连接失败';
-      _addLog('sys', 'broker', '连接失败');
+      lastError = _friendlyError(_mqtt.lastError);
+      _addLog('sys', 'broker', '连接失败：${_mqtt.lastError} → $lastError');
+      _scheduleRetry();
     }
     notifyListeners();
+  }
+
+  void _scheduleRetry() {
+    if (_manualDisconnect || _retryCount >= _maxRetry) {
+      retryHint = _manualDisconnect
+          ? ''
+          : '已重试 $_maxRetry 次仍失败，点右上角连接按钮可再来一次';
+      return;
+    }
+    final next = _retryCount + 1;
+    retryHint = '5 秒后自动重试（第 $next/$_maxRetry 次）· 点右上角可立即重试';
+    _retryTimer?.cancel();
+    _retryTimer = Timer(_retryGap, () {
+      _retryCount++;
+      connect();
+    });
   }
 
   /// 收集所有页面里所有控件（含曲线多序列）要订阅的主题
@@ -441,7 +526,13 @@ class AppStore extends ChangeNotifier {
     }
   }
 
-  void disconnect() => _mqtt.disconnect();
+  void disconnect() {
+    _manualDisconnect = true;
+    _cancelRetry();
+    retryHint = '';
+    _mqtt.disconnect();
+    notifyListeners();
+  }
   void subscribeTopic(String t) {
     if (t.trim().isNotEmpty) _mqtt.subscribe(t.trim());
   }
@@ -456,6 +547,14 @@ class AppStore extends ChangeNotifier {
     connected = c;
     status = c ? '已连接' : '未连接';
     _addLog('sys', 'broker', c ? '连接建立' : '连接断开');
+    if (c) {
+      _cancelRetry();
+      _retryCount = 0;
+      lastError = '';
+      retryHint = '';
+    } else if (!_manualDisconnect && !_connecting) {
+      _scheduleRetry(); // 意外掉线也自动重连
+    }
     notifyListeners();
   }
 

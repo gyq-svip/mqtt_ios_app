@@ -194,10 +194,38 @@ class _SettingsScreenState extends State<SettingsScreen> {
         ),
         const SizedBox(height: 14),
         FilledButton.icon(
-          onPressed: () => store.connected ? store.disconnect() : store.connect(),
+          onPressed: () => store.connected
+              ? store.disconnect()
+              : store.connect(manual: true),
           icon: Icon(store.connected ? Icons.link_off : Icons.link, size: 17),
           label: Text(store.connected ? '断开连接' : '立即连接'),
         ),
+        if (!store.connected && store.lastError.isNotEmpty)
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.only(top: 10),
+            padding: const EdgeInsets.all(10),
+            decoration: BoxDecoration(
+              color: Colors.orange.withOpacity(0.10),
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: Colors.orange.withOpacity(0.4)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('最近连接错误',
+                    style: TextStyle(fontSize: 11, color: Colors.orange)),
+                const SizedBox(height: 4),
+                Text(store.lastError,
+                    style: const TextStyle(fontSize: 12)),
+                if (store.retryHint.isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(store.retryHint,
+                      style: const TextStyle(fontSize: 11, color: Colors.grey)),
+                ],
+              ],
+            ),
+          ),
         const SizedBox(height: 30),
 
         // ---- 关于 / 版本 ----

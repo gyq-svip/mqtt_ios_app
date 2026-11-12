@@ -16,6 +16,54 @@ class HomeScreen extends StatefulWidget {
 class _HomeScreenState extends State<HomeScreen> {
   int _tab = 0;
 
+  void _showConnectError(BuildContext context, AppStore store) {
+    showDialog(
+      context: context,
+      builder: (_) => AlertDialog(
+        title: const Text('连接失败原因'),
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(store.lastError, style: const TextStyle(fontSize: 14)),
+              const SizedBox(height: 12),
+              Text('当前 Broker：${store.config.host}:${store.config.port}',
+                  style: const TextStyle(fontSize: 12, color: Colors.grey)),
+              if (store.retryHint.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                Text(store.retryHint,
+                    style: const TextStyle(fontSize: 12, color: Colors.grey)),
+              ],
+              const SizedBox(height: 14),
+              const Text(
+                '排查顺序：\n'
+                '1. 设置 → 隐私与安全性 → 本地网络 → 打开本 App\n'
+                '2. 手机 WiFi 的 IP 应为 192.168.71.x（和网关同网段）\n'
+                '3. 关掉 VPN / 无线局域网助理\n'
+                '4. 改完权限杀掉 App 后台重开',
+                style: TextStyle(fontSize: 12, height: 1.6),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('关闭'),
+          ),
+          FilledButton(
+            onPressed: () {
+              Navigator.pop(context);
+              store.connect(manual: true);
+            },
+            child: const Text('立即重试'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final store = Provider.of<AppStore>(context);
@@ -40,11 +88,45 @@ class _HomeScreenState extends State<HomeScreen> {
             ),
           ],
         ),
+        bottom: (store.connected || store.lastError.isEmpty)
+            ? null
+            : PreferredSize(
+                preferredSize: const Size.fromHeight(36),
+                child: GestureDetector(
+                  onTap: () => _showConnectError(context, store),
+                  child: Container(
+                    width: double.infinity,
+                    color: Colors.orange.withOpacity(0.14),
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 12, vertical: 6),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.info_outline,
+                            size: 14, color: Colors.orange),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            '${store.lastError}  ${store.retryHint}',
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                                fontSize: 10.5, color: Colors.orange),
+                          ),
+                        ),
+                        const Text('详情',
+                            style: TextStyle(
+                                fontSize: 10, color: Colors.orange)),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
         actions: [
           // 连接状态胶囊
           GestureDetector(
-            onTap: () =>
-                store.connected ? store.disconnect() : store.connect(),
+            onTap: () => store.connected
+                ? store.disconnect()
+                : store.connect(manual: true),
             child: Container(
               margin: const EdgeInsets.only(right: 8),
               padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
