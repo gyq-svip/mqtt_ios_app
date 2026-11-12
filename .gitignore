@@ -4,6 +4,9 @@
 .packages
 .pub-cache/
 build/
+# 本地编译产物 / 下载的安装包不入库
+*.apk
+*.ipa
 .idea/
 .vscode/
 *.iml
