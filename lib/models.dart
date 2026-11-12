@@ -200,7 +200,8 @@ class PanelWidget {
   String title;
 
   // 网格布局参数
-  int span; // 1=半行 2=整行
+  int span; // 旧字段：1=半行 2=整行（保留兼容）
+  int colSpan; // 占 4 列网格的格数：1=1/4行 2=半行 3=3/4行 4=整行
   int heightLevel; // 0=超小 1=小 2=标准 3=大 4=超大
 
   // 自由画布参数（设计像素，画布基准宽 360）
@@ -252,6 +253,7 @@ class PanelWidget {
     this.type = PanelWidgetType.button,
     this.title = '',
     this.span = 1,
+    int? colSpan,
     this.heightLevel = 2,
     this.x = 0,
     this.y = 0,
@@ -286,7 +288,8 @@ class PanelWidget {
     this.joyReturnCenter = true,
     this.joyTopicX = '',
     this.joyTopicY = '',
-  })  : series = series ?? [],
+  })  : colSpan = colSpan ?? (span >= 2 ? 4 : 2),
+        series = series ?? [],
         rules = rules ?? [];
 
   Map<String, dynamic> toJson() => {
@@ -294,6 +297,7 @@ class PanelWidget {
         'type': type.name,
         'title': title,
         'span': span,
+        'colSpan': colSpan,
         'heightLevel': heightLevel,
         'x': x,
         'y': y,
@@ -338,6 +342,7 @@ class PanelWidget {
         ),
         title: j['title'] ?? '',
         span: j['span'] ?? 1,
+        colSpan: j['colSpan'] ?? ((j['span'] ?? 1) >= 2 ? 4 : 2),
         heightLevel: j['heightLevel'] ?? 2,
         x: (j['x'] as num?)?.toDouble() ?? 0,
         y: (j['y'] as num?)?.toDouble() ?? 0,
@@ -378,11 +383,20 @@ class PanelWidget {
         joyTopicY: j['joyTopicY'] ?? '',
       );
 
+  /// 网格模式下的高度档位（0 迷你 → 5 特大）
+  /// 迷你 36 / 超小 48 / 小 64 / 标准 84 / 大 112 / 特大 150
+  static const List<double> heightLevels = [
+    36.0,
+    48.0,
+    64.0,
+    84.0,
+    112.0,
+    150.0
+  ];
+
   /// 网格模式下的高度
-  double gridHeight() {
-    const levels = [56.0, 78.0, 104.0, 150.0, 210.0];
-    return levels[heightLevel.clamp(0, 4).toInt()];
-  }
+  double gridHeight() =>
+      heightLevels[heightLevel.clamp(0, heightLevels.length - 1).toInt()];
 }
 
 /// 曲线上的一个数据点

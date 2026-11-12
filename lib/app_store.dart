@@ -73,6 +73,7 @@ class AppStore extends ChangeNotifier {
             pubTopic: 'cmd/relay1',
             payload: 'JDQallon',
             color: 0xFFEF5350,
+            colSpan: 2,
             heightLevel: 1),
         PanelWidget(
             id: id(),
@@ -81,6 +82,7 @@ class AppStore extends ChangeNotifier {
             pubTopic: 'cmd/relay1',
             payload: 'JDQalloff',
             color: 0xFF607D8B,
+            colSpan: 2,
             heightLevel: 1),
         PanelWidget(
             id: id(),
@@ -215,23 +217,33 @@ class AppStore extends ChangeNotifier {
       pages = (j['pages'] as List? ?? [])
           .map((e) => PanelPage.fromJson(e))
           .toList();
-      // 旧配置迁移：老版本只有 widgets，包成一个页面
+      // 旧配置迁移：老版本只有 widgets，包成主面板 + 补一个遥控器示例页
       if (pages.isEmpty) {
         final old = (j['widgets'] as List? ?? [])
             .map((e) => PanelWidget.fromJson(e))
             .toList();
-        pages = old.isEmpty
-            ? defaultPages()
-            : [
-                PanelPage(
-                    id: 'page_main',
-                    name: '主面板',
-                    layout: PanelLayout.grid,
-                    widgets: old)
-              ];
+        if (old.isEmpty) {
+          pages = defaultPages();
+        } else {
+          _upgradeOldWidgets(old);
+          final defs = defaultPages();
+          pages = [
+            PanelPage(
+                id: 'page_main',
+                name: '主面板',
+                layout: PanelLayout.grid,
+                widgets: old),
+            defs[1], // 遥控器示例页
+          ];
+        }
       }
       currentPage = j['currentPage'] ?? 0;
       if (currentPage >= pages.length) currentPage = 0;
+      // 一次性升级：老版本（无 schema）补齐遥控器示例页 + 曲线双序列
+      if (j['schema'] == null || (j['schema'] as num) < 2) {
+        _upgradeAllPages(pages);
+        save(); // 立刻写入 schema=2，下次启动不再重复升级
+      }
       relays = (j['relays'] as List? ?? [])
           .map((e) => RelayDevice.fromJson(e))
           .toList();
@@ -251,9 +263,52 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 对已经是 pages 格式的旧配置做一次性升级
+  void _upgradeAllPages(List<PanelPage> list) {
+    for (final p in list) {
+      _upgradeOldWidgets(p.widgets);
+    }
+    // 没有遥控器示例页就补一个（只做一次，用户之后删掉不会被强行加回）
+    if (list.length == 1) {
+      final defs = defaultPages();
+      list.add(defs[1]);
+    }
+  }
+
+  /// 把旧版单线曲线升级成温湿度双序列（用户覆盖安装后能直接看到新功能）
+  void _upgradeOldWidgets(List<PanelWidget> old) {
+    for (final w in old) {
+      if (w.type == PanelWidgetType.chart && w.series.isEmpty) {
+        final t = w.topic.trim();
+        if (t.contains('temperature')) {
+          w.title = '温湿度曲线';
+          w.series = [
+            ChartSeries(
+                label: '温度', topic: t, unit: '°C', color: 0xFFFFA726),
+            ChartSeries(
+                label: '湿度',
+                topic: t.replaceAll('temperature', 'humidity'),
+                unit: '%',
+                color: 0xFF42A5F5),
+          ];
+        } else {
+          w.series = [
+            ChartSeries(
+                label: w.title.isEmpty ? '曲线' : w.title,
+                topic: t,
+                jsonPath: w.jsonPath,
+                unit: w.unit,
+                color: w.color == 0 ? 0xFFFFA726 : w.color),
+          ];
+        }
+      }
+    }
+  }
+
   Future<void> save() async => AppStorage.save(toJson());
 
   Map<String, dynamic> toJson() => {
+        'schema': 2,
         'config': config.toJson(),
         'darkMode': darkMode,
         'currentPage': currentPage,
@@ -475,8 +530,13 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  void removeWidget(PanelWidget w) {
-    page.widgets.remove(w);
+  /// 控件参数被外部直接修改后，触发保存 + 刷新
+  void applyWidgetChange() {
+    save();
+    notifyListeners();
+  }
+
+  void removeWidget(PanelWidget w) {    page.widgets.remove(w);
     save();
     notifyListeners();
   }
@@ -582,15 +642,20 @@ class AppStore extends ChangeNotifier {
         final old = (j['widgets'] as List? ?? [])
             .map((e) => PanelWidget.fromJson(e))
             .toList();
-        pages = old.isEmpty
-            ? defaultPages()
-            : [
-                PanelPage(
-                    id: 'page_main',
-                    name: '主面板',
-                    layout: PanelLayout.grid,
-                    widgets: old)
-              ];
+        if (old.isEmpty) {
+          pages = defaultPages();
+        } else {
+          _upgradeOldWidgets(old);
+          final defs = defaultPages();
+          pages = [
+            PanelPage(
+                id: 'page_main',
+                name: '主面板',
+                layout: PanelLayout.grid,
+                widgets: old),
+            defs[1],
+          ];
+        }
       }
       currentPage = (j['currentPage'] ?? 0).clamp(0, pages.length - 1);
       relays = (j['relays'] as List? ?? [])

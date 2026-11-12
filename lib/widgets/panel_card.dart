@@ -88,6 +88,7 @@ class PanelCard extends StatelessWidget {
   final bool freeMode;
   final VoidCallback onEdit;
   final VoidCallback onDelete;
+  final VoidCallback? onTap;
 
   const PanelCard({
     super.key,
@@ -97,6 +98,7 @@ class PanelCard extends StatelessWidget {
     required this.onEdit,
     required this.onDelete,
     this.freeMode = false,
+    this.onTap,
   });
 
   @override
@@ -105,9 +107,22 @@ class PanelCard extends StatelessWidget {
     final cs = Theme.of(context).colorScheme;
     final accent = accentOf(w, cs);
 
+    // 编辑模式下屏蔽卡片内部交互（避免拖动时误触发开关/按钮）
+    Widget shell = AbsorbPointer(
+      absorbing: store.editing,
+      child: _CardShell(accent: accent, child: _body(context, store, accent)),
+    );
+    if (store.editing && onTap != null) {
+      shell = GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: onTap,
+        child: shell,
+      );
+    }
+
     return Stack(
       children: [
-        _CardShell(accent: accent, child: _body(context, store, accent)),
+        shell,
         if (store.editing)
           Positioned(
             top: 1,
@@ -174,6 +189,19 @@ class PanelCard extends StatelessWidget {
       );
 
   Widget _body(BuildContext context, AppStore store, Color accent) {
+    final shell = _bodyInner(context, store, accent);
+    // 窄卡片（1/4 行）内容紧凑化，避免文字被裁
+    return LayoutBuilder(builder: (context, box) {
+      if (box.maxWidth >= 110) return shell;
+      return MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: const TextScaler.linear(0.86)),
+        child: shell,
+      );
+    });
+  }
+
+  Widget _bodyInner(BuildContext context, AppStore store, Color accent) {
     switch (w.type) {
       case PanelWidgetType.group:
         return _GroupBody(w: w, accent: accent, h: height);
@@ -305,20 +333,48 @@ class _SwitchBody extends StatelessWidget {
     final on = raw.isEmpty
         ? false
         : isOnValue(extractValue(raw, w.jsonPath), w.valueOn);
-    final tight = h < 70;
+    final sw = Transform.scale(
+      scale: h < 52 ? 0.56 : (h < 70 ? 0.68 : 0.8),
+      child: Switch(
+        value: on,
+        activeColor: accent,
+        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        onChanged: store.editing
+            ? null
+            : (v) => store.publish(
+                w.pubTopic.trim().isEmpty
+                    ? w.topic.trim()
+                    : w.pubTopic.trim(),
+                v ? w.payloadOn : w.payloadOff,
+                retain: w.retain,
+                qos: w.qos),
+      ),
+    );
+    // 迷你高度：单行显示「图标 + 标题 + 开关」
+    if (h < 58) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(8, 0, 4, 0),
+        child: Row(children: [
+          Icon(iconFor(w), size: 12, color: accent),
+          const SizedBox(width: 4),
+          Expanded(child: _title(w.title, accent, size: 10)),
+          sw,
+        ]),
+      );
+    }
     return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 7, 8, 6),
+      padding: const EdgeInsets.fromLTRB(9, 6, 7, 5),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(children: [
-            Icon(iconFor(w), size: 14, color: accent),
-            const SizedBox(width: 5),
-            Expanded(child: _title(w.title, accent)),
+            Icon(iconFor(w), size: 13, color: accent),
+            const SizedBox(width: 4),
+            Expanded(child: _title(w.title, accent, size: 11)),
           ]),
           const Spacer(),
           Row(children: [
-            if (!tight)
+            if (h > 76)
               Text(on ? '已开启' : '已关闭',
                   style: TextStyle(
                       fontSize: 10,
@@ -329,23 +385,7 @@ class _SwitchBody extends StatelessWidget {
                               .onSurface
                               .withOpacity(0.5))),
             const Spacer(),
-            Transform.scale(
-              scale: tight ? 0.7 : 0.82,
-              child: Switch(
-                value: on,
-                activeColor: accent,
-                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                onChanged: store.editing
-                    ? null
-                    : (v) => store.publish(
-                        w.pubTopic.trim().isEmpty
-                            ? w.topic.trim()
-                            : w.pubTopic.trim(),
-                        v ? w.payloadOn : w.payloadOff,
-                        retain: w.retain,
-                        qos: w.qos),
-              ),
-            ),
+            sw,
           ]),
         ],
       ),
@@ -366,17 +406,19 @@ class _ButtonBody extends StatelessWidget {
       required this.h});
   @override
   Widget build(BuildContext context) {
-    final tiny = h < 62;
+    final tiny = h < 70; // 迷你/超小/小：只留按钮本体，不做多余标题行
+    final label = w.title.isEmpty ? '发送' : w.title;
+    final fs = h < 40 ? 9.5 : (h < 70 ? 11.0 : 12.0);
     return Padding(
-      padding: EdgeInsets.all(tiny ? 3 : 7),
+      padding: EdgeInsets.all(tiny ? 2 : 6),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (!tiny) ...[
             Row(children: [
               Icon(iconFor(w), size: 13, color: accent),
-              const SizedBox(width: 5),
-              Expanded(child: _title(w.title, accent, size: 11)),
+              const SizedBox(width: 4),
+              Expanded(child: _title(label, accent, size: 11)),
             ]),
             const Spacer(),
           ],
@@ -386,7 +428,7 @@ class _ButtonBody extends StatelessWidget {
                 backgroundColor: accent.withOpacity(0.85),
                 foregroundColor: Colors.white,
                 shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(tiny ? 8 : 10)),
+                    borderRadius: BorderRadius.circular(tiny ? 7 : 10)),
                 padding: EdgeInsets.zero,
                 minimumSize: const Size(0, 0),
                 tapTargetSize: MaterialTapTargetSize.shrinkWrap,
@@ -395,10 +437,16 @@ class _ButtonBody extends StatelessWidget {
                   ? null
                   : () => store.publish(w.pubTopic.trim(), w.payload,
                       retain: w.retain, qos: w.qos),
-              child: Text(tiny ? w.title : '发送',
-                  style: TextStyle(fontSize: tiny ? 11 : 11),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 2),
+                child: Text(
+                  label,
+                  style: TextStyle(fontSize: fs),
                   maxLines: 1,
-                  overflow: TextOverflow.ellipsis),
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                ),
+              ),
             ),
           ),
         ],
@@ -421,18 +469,52 @@ class _ValueBody extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final raw = store.latest[w.topic.trim()] ?? '';
-    final v = raw.isEmpty ? null : parseDouble(raw, w.jsonPath);
+    var v = raw.isEmpty ? null : parseDouble(raw, w.jsonPath);
+    // 重启后 latest 为空时，回退到持久化的历史最后一点，避免一直显示 --
+    if (v == null) {
+      final hist = store.seriesPoints(w.topic.trim(), w.jsonPath);
+      if (hist.isNotEmpty) v = hist.last.v;
+    }
     final txt = v == null ? '--' : v.toStringAsFixed(w.decimals);
+    // 迷你/超小：单行「标题 … 数值」
+    if (h < 58) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(8, 0, 8, 0),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Icon(iconFor(w), size: 11, color: accent),
+            const SizedBox(width: 3),
+            Expanded(child: _title(w.title, accent, size: 10)),
+            Text.rich(
+              TextSpan(children: [
+                TextSpan(
+                    text: txt,
+                    style: TextStyle(
+                        fontSize: h < 44 ? 13 : 15,
+                        fontWeight: FontWeight.bold,
+                        color: accent)),
+                TextSpan(
+                    text: w.unit,
+                    style: TextStyle(fontSize: 9, color: accent.withOpacity(0.8))),
+              ]),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ],
+        ),
+      );
+    }
     final fs = (h * 0.28).clamp(15.0, 32.0);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 7, 10, 6),
+      padding: const EdgeInsets.fromLTRB(9, 6, 9, 5),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(children: [
-            Icon(iconFor(w), size: 13, color: accent),
-            const SizedBox(width: 5),
-            Expanded(child: _title(w.title, accent, size: 11)),
+            Icon(iconFor(w), size: 12, color: accent),
+            const SizedBox(width: 4),
+            Expanded(child: _title(w.title, accent, size: 10)),
           ]),
           const Spacer(),
           Row(
@@ -453,7 +535,7 @@ class _ValueBody extends StatelessWidget {
                   style: TextStyle(fontSize: 10, color: accent.withOpacity(0.8))),
             ],
           ),
-          if (h > 78)
+          if (h > 104)
             _sub(w.topic, Theme.of(context).colorScheme.onSurface),
         ],
       ),
@@ -676,42 +758,63 @@ class _SliderBodyState extends State<_SliderBody> {
     final cs = Theme.of(context).colorScheme;
     final tpl = widget.w.payload.isEmpty ? '{v}' : widget.w.payload;
     final text = tpl.replaceAll('{v}', _v.toStringAsFixed(widget.w.decimals));
+    final compact = widget.h < 58;
+    final slider = SliderTheme(
+      data: SliderTheme.of(context).copyWith(
+        trackHeight: 3,
+        thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6),
+        overlayShape: const RoundSliderOverlayShape(overlayRadius: 12),
+      ),
+      child: Slider(
+        value: _v.clamp(widget.w.min, widget.w.max),
+        min: widget.w.min,
+        max: widget.w.max,
+        activeColor: widget.accent,
+        onChanged:
+            widget.store.editing ? null : (v) => setState(() => _v = v),
+        onChangeEnd: widget.store.editing
+            ? null
+            : (v) => widget.store.publish(
+                widget.w.pubTopic.trim(),
+                tpl.replaceAll('{v}', v.toStringAsFixed(widget.w.decimals)),
+                retain: widget.w.retain,
+                qos: widget.w.qos),
+      ),
+    );
+    final valueText = Text(
+        _v.toStringAsFixed(widget.w.decimals) + widget.w.unit,
+        style: TextStyle(
+            fontSize: compact ? 11 : 12,
+            fontWeight: FontWeight.bold,
+            color: widget.accent));
+    if (compact) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(8, 0, 6, 0),
+        child: Row(children: [
+          Icon(iconFor(widget.w), size: 11, color: widget.accent),
+          const SizedBox(width: 3),
+          Expanded(child: _title(widget.w.title, widget.accent, size: 10)),
+          Expanded(flex: 2, child: slider),
+          valueText,
+        ]),
+      );
+    }
     return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 6, 10, 3),
+      padding: const EdgeInsets.fromLTRB(9, 5, 9, 2),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(children: [
-            Icon(iconFor(widget.w), size: 13, color: widget.accent),
-            const SizedBox(width: 5),
-            Expanded(child: _title(widget.w.title, widget.accent, size: 11)),
-            Text(_v.toStringAsFixed(widget.w.decimals) + widget.w.unit,
-                style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.bold,
-                    color: widget.accent)),
+            Icon(iconFor(widget.w), size: 12, color: widget.accent),
+            const SizedBox(width: 4),
+            Expanded(child: _title(widget.w.title, widget.accent, size: 10)),
+            valueText,
           ]),
           SizedBox(
             height: (widget.h * 0.3).clamp(20.0, 32.0),
-            child: Slider(
-              value: _v.clamp(widget.w.min, widget.w.max),
-              min: widget.w.min,
-              max: widget.w.max,
-              activeColor: widget.accent,
-              onChanged: widget.store.editing
-                  ? null
-                  : (v) => setState(() => _v = v),
-              onChangeEnd: widget.store.editing
-                  ? null
-                  : (v) => widget.store.publish(
-                      widget.w.pubTopic.trim(),
-                      tpl.replaceAll(
-                          '{v}', v.toStringAsFixed(widget.w.decimals)),
-                      retain: widget.w.retain,
-                      qos: widget.w.qos),
-            ),
+            child: slider,
           ),
-          if (widget.h > 88) _sub('${widget.w.pubTopic} → $text', cs.onSurface),
+          if (widget.h > 96) _sub('${widget.w.pubTopic} → $text', cs.onSurface),
         ],
       ),
     );
@@ -738,32 +841,43 @@ class _IndicatorBody extends StatelessWidget {
     final c = on
         ? accent
         : Theme.of(context).colorScheme.onSurface.withOpacity(0.3);
+    final dot = Container(
+      width: h < 48 ? 9 : 12,
+      height: h < 48 ? 9 : 12,
+      decoration: BoxDecoration(color: c, shape: BoxShape.circle),
+    );
+    if (h < 56) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(8, 0, 6, 0),
+        child: Row(children: [
+          dot,
+          const SizedBox(width: 6),
+          Expanded(child: _title(w.title, accent, size: 10)),
+          Text(on ? 'ON' : 'OFF',
+              style: TextStyle(
+                  fontSize: 10, fontWeight: FontWeight.bold, color: c)),
+        ]),
+      );
+    }
     return Padding(
-      padding: const EdgeInsets.fromLTRB(10, 7, 10, 6),
+      padding: const EdgeInsets.fromLTRB(9, 6, 9, 5),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Row(children: [
             Icon(iconFor(w), size: 13, color: accent),
-            const SizedBox(width: 5),
+            const SizedBox(width: 4),
             Expanded(child: _title(w.title, accent, size: 11)),
           ]),
           const Spacer(),
           Row(children: [
-            Container(
-              width: 14,
-              height: 14,
-              decoration: BoxDecoration(
-                color: c,
-                shape: BoxShape.circle,
-              ),
-            ),
+            dot,
             const SizedBox(width: 7),
             Text(on ? 'ON' : 'OFF',
                 style: TextStyle(
                     fontSize: 12, fontWeight: FontWeight.bold, color: c)),
             const Spacer(),
-            if (h > 78) _sub(w.topic, Theme.of(context).colorScheme.onSurface),
+            if (h > 86) _sub(w.topic, Theme.of(context).colorScheme.onSurface),
           ]),
         ],
       ),

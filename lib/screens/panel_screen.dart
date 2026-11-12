@@ -1,4 +1,5 @@
-// 主面板：多页面切换 + 网格/自由画布双模式 + 拖拽摆放 + 缩放 + 对齐参考线
+// 主面板：多页面切换 + 网格/自由画布双模式 + 按住控件任意位置拖动 + 对齐吸附 + 缩放
+import 'package:flutter/gestures.dart' show DragStartBehavior;
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../app_store.dart';
@@ -16,21 +17,55 @@ class PanelScreen extends StatefulWidget {
 }
 
 class _PanelScreenState extends State<PanelScreen> {
-  // 自由画布拖动时的临时状态
-  int? _dragIndex;
-  double? _guideX;
+  final ScrollController _canvasScroll = ScrollController();
+
+  String? _selId; // 选中的控件
+  String? _dragId; // 正在拖动的控件 id
+  String? _resizeId; // 正在缩放的控件 id
+  int _pointers = 0; // 当前按在画布上的手指数（归零即重置手势状态）
+  Rect? _origin; // 手势开始时控件的矩形（避免逐帧累加导致漂移）
+  Offset _moved = Offset.zero; // 手势累计位移（屏幕像素）
+  double? _guideX; // 对齐参考线（设计坐标）
   double? _guideY;
-  bool _resizing = false;
+
+  /// 有没有手势正在进行（拖动/缩放）
+  bool get _gestureBusy => _dragId != null || _resizeId != null;
+
+  void _resetGesture() {
+    _dragId = null;
+    _resizeId = null;
+    _origin = null;
+    _moved = Offset.zero;
+    _guideX = null;
+    _guideY = null;
+  }
+
+  PanelWidget? _byId(PanelPage page, String? id) {
+    if (id == null) return null;
+    for (final w in page.widgets) {
+      if (w.id == id) return w;
+    }
+    return null;
+  }
+
+  @override
+  void dispose() {
+    _canvasScroll.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final store = Provider.of<AppStore>(context);
     if (store.pages.isEmpty) return const SizedBox.shrink();
     final page = store.page;
+    final editing = store.editing;
     return Scaffold(
       body: Column(
         children: [
           _pageBar(context, store),
+          if (editing && page.layout == PanelLayout.free)
+            _editHint(context),
           Expanded(
             child: page.layout == PanelLayout.grid
                 ? _gridView(context, store, page)
@@ -42,6 +77,18 @@ class _PanelScreenState extends State<PanelScreen> {
         onPressed: () => _add(context, store),
         icon: const Icon(Icons.add, size: 18),
         label: const Text('添加控件'),
+      ),
+    );
+  }
+
+  Widget _editHint(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
+      child: Text(
+        '编辑模式：按住控件任意位置即可拖动 · 右下角方块改大小 · 拖空白处滚动画布',
+        style: TextStyle(fontSize: 10, color: cs.primary.withOpacity(0.85)),
       ),
     );
   }
@@ -91,26 +138,18 @@ class _PanelScreenState extends State<PanelScreen> {
                           Navigator.pop(context);
                           final free =
                               store.page.layout == PanelLayout.free;
+                          final big = t == PanelWidgetType.chart ||
+                              t == PanelWidgetType.log ||
+                              t == PanelWidgetType.group ||
+                              t == PanelWidgetType.joystick;
                           final w = PanelWidget(
                             id: 'w${DateTime.now().microsecondsSinceEpoch}',
                             type: t,
-                            span: (t == PanelWidgetType.chart ||
-                                    t == PanelWidgetType.log ||
-                                    t == PanelWidgetType.group ||
-                                    t == PanelWidgetType.joystick)
-                                ? 2
-                                : 1,
+                            colSpan: big ? 4 : 2,
+                            span: big ? 2 : 1,
                             heightLevel: t == PanelWidgetType.group ? 0 : 2,
-                            w: (t == PanelWidgetType.chart ||
-                                    t == PanelWidgetType.log ||
-                                    t == PanelWidgetType.joystick)
-                                ? 336
-                                : 104,
-                            h: (t == PanelWidgetType.chart ||
-                                    t == PanelWidgetType.log ||
-                                    t == PanelWidgetType.joystick)
-                                ? 170
-                                : 64,
+                            w: big ? 336 : 104,
+                            h: big ? 170 : 56,
                             x: 12,
                             y: 12,
                           );
@@ -227,15 +266,13 @@ class _PanelScreenState extends State<PanelScreen> {
                 ChoiceChip(
                   label: const Text('自由画布'),
                   selected: layout == PanelLayout.free,
-                  onSelected: (_) =>
-                      setS(() => layout = PanelLayout.free),
+                  onSelected: (_) => setS(() => layout = PanelLayout.free),
                 ),
                 const SizedBox(width: 8),
                 ChoiceChip(
                   label: const Text('自动网格'),
                   selected: layout == PanelLayout.grid,
-                  onSelected: (_) =>
-                      setS(() => layout = PanelLayout.grid),
+                  onSelected: (_) => setS(() => layout = PanelLayout.grid),
                 ),
               ]),
               const SizedBox(height: 8),
@@ -269,8 +306,8 @@ class _PanelScreenState extends State<PanelScreen> {
   Future<void> _pageMenu(BuildContext context, AppStore store, int i) async {
     final page = store.pages[i];
     final rename = TextEditingController(text: page.name);
-    final height = TextEditingController(
-        text: page.canvasHeight.toStringAsFixed(0));
+    final height =
+        TextEditingController(text: page.canvasHeight.toStringAsFixed(0));
     await showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -290,8 +327,8 @@ class _PanelScreenState extends State<PanelScreen> {
               const SizedBox(height: 12),
               TextField(
                 controller: rename,
-                decoration: const InputDecoration(
-                    labelText: '页面名称', isDense: true),
+                decoration:
+                    const InputDecoration(labelText: '页面名称', isDense: true),
                 onSubmitted: (v) => store.renamePage(i, v),
               ),
               const SizedBox(height: 12),
@@ -317,9 +354,9 @@ class _PanelScreenState extends State<PanelScreen> {
               if (page.layout == PanelLayout.free) ...[
                 const SizedBox(height: 10),
                 SwitchListTile(
-                  title: const Text('拖动时吸附对齐',
-                      style: TextStyle(fontSize: 13)),
-                  subtitle: const Text('关掉可完全自由摆放，不对齐',
+                  title:
+                      const Text('拖动时对齐吸附', style: TextStyle(fontSize: 13)),
+                  subtitle: const Text('靠近其它控件边缘/中心才吸附；关掉则完全跟手',
                       style: TextStyle(fontSize: 10)),
                   value: page.snap,
                   dense: true,
@@ -333,9 +370,9 @@ class _PanelScreenState extends State<PanelScreen> {
                   controller: height,
                   keyboardType: TextInputType.number,
                   decoration: const InputDecoration(
-                      labelText: '画布高度', isDense: true),
-                  onSubmitted: (v) => store.setCanvasHeight(
-                      i, double.tryParse(v) ?? 900),
+                      labelText: '画布高度（设计像素）', isDense: true),
+                  onSubmitted: (v) =>
+                      store.setCanvasHeight(i, double.tryParse(v) ?? 900),
                 ),
               ],
               const SizedBox(height: 14),
@@ -378,8 +415,11 @@ class _PanelScreenState extends State<PanelScreen> {
     return LayoutBuilder(builder: (context, box) {
       const pad = 10.0;
       const gap = 9.0;
+      const cols = 4;
       final full = box.maxWidth - pad * 2;
-      final half = (full - gap) / 2;
+      final unit = (full - gap * (cols - 1)) / cols;
+      double widthFor(int cs) =>
+          unit * cs.clamp(1, cols) + gap * (cs.clamp(1, cols) - 1);
       return SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(pad, 4, pad, 80),
         child: page.widgets.isEmpty
@@ -394,20 +434,22 @@ class _PanelScreenState extends State<PanelScreen> {
                       onAcceptWithDetails: (d) => store.moveWidget(d.data, i),
                       builder: (context, candidate, rejected) {
                         final w = page.widgets[i];
-                        final width = w.span == 2 ? full : half;
-                        final height = w.type == PanelWidgetType.chart ||
-                                w.type == PanelWidgetType.log ||
-                                w.type == PanelWidgetType.joystick
-                            ? w.gridHeight() + 60
-                            : w.gridHeight();
-                        return Container(
+                        final width = widthFor(w.colSpan);
+                        final tall = w.type == PanelWidgetType.chart ||
+                            w.type == PanelWidgetType.log ||
+                            w.type == PanelWidgetType.joystick;
+                        final height =
+                            tall ? w.gridHeight() + 60 : w.gridHeight();
+                        Widget tile = Container(
+                          key: ValueKey('tile_${w.id}'),
                           width: width,
                           height: height,
                           decoration: BoxDecoration(
                             borderRadius: BorderRadius.circular(16),
                             border: candidate.isNotEmpty
                                 ? Border.all(
-                                    color: Theme.of(context).colorScheme.primary,
+                                    color:
+                                        Theme.of(context).colorScheme.primary,
                                     width: 2)
                                 : null,
                           ),
@@ -417,8 +459,29 @@ class _PanelScreenState extends State<PanelScreen> {
                             height: height,
                             onEdit: () => _edit(context, w),
                             onDelete: () => _confirmDelete(context, store, w),
+                            // 网格页也能调大小：点卡片弹出宽高档位
+                            onTap: () => _quickSize(context, store, w),
                           ),
                         );
+                        // 编辑模式：按住卡片任意位置即可拖动重排
+                        if (store.editing) {
+                          tile = LongPressDraggable<int>(
+                            data: i,
+                            dragAnchorStrategy:
+                                pointerDragAnchorStrategy,
+                            feedback: Material(
+                              color: Colors.transparent,
+                              child: SizedBox(
+                                width: width,
+                                height: height,
+                                child: Opacity(opacity: 0.9, child: tile),
+                              ),
+                            ),
+                            childWhenDragging: Opacity(opacity: 0.25, child: tile),
+                            child: tile,
+                          );
+                        }
+                        return tile;
                       },
                     ),
                 ],
@@ -429,199 +492,309 @@ class _PanelScreenState extends State<PanelScreen> {
 
   // ---------------- 自由画布模式 ----------------
   Widget _freeView(BuildContext context, AppStore store, PanelPage page) {
+    final editing = store.editing;
     return LayoutBuilder(builder: (context, box) {
       final scale = (box.maxWidth - 16) / kDesignWidth;
+      final canvasW = kDesignWidth * scale;
       final canvasH = page.canvasHeight * scale + 40;
       return SingleChildScrollView(
+        controller: _canvasScroll,
+        // 编辑模式禁用滚动，避免竖向拖动被滚动条抢走（这是之前拖不准的主因）
+        physics: editing ? const NeverScrollableScrollPhysics() : null,
         child: Center(
-          child: SizedBox(
-            width: kDesignWidth * scale,
+          child: Listener(
+            // 手指数归零时强制重置手势状态，避免手势残留导致"拖一个动好几个"
+            onPointerDown: (_) => _pointers++,
+            onPointerUp: (_) {
+              _pointers = _pointers > 0 ? _pointers - 1 : 0;
+              if (_pointers == 0 && _gestureBusy) setState(_resetGesture);
+            },
+            onPointerCancel: (_) {
+              _pointers = _pointers > 0 ? _pointers - 1 : 0;
+              if (_pointers == 0 && _gestureBusy) setState(_resetGesture);
+            },
+            child: SizedBox(
+            width: canvasW,
             height: canvasH,
             child: Stack(
+              clipBehavior: Clip.none,
               children: [
-                // 网格背景（编辑模式 + 开启吸附时显示）
-                if (store.editing && page.snap)
-                  Positioned.fill(
+                // 画布背景：编辑模式下拖空白处可滚动，点空白取消选中
+                Positioned.fill(
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: editing
+                        ? () => setState(() => _selId = null)
+                        : null,
+                    onPanUpdate: editing
+                        ? (d) {
+                            if (!_canvasScroll.hasClients) return;
+                            final max = _canvasScroll.position.maxScrollExtent;
+                            final v = (_canvasScroll.offset - d.delta.dy)
+                                .clamp(0.0, max);
+                            _canvasScroll.jumpTo(v);
+                          }
+                        : null,
                     child: CustomPaint(
                       painter: _GridPainter(
-                        step: page.grid * scale,
+                        step: (page.grid * scale).clamp(6.0, 40.0),
                         color: Theme.of(context)
                             .colorScheme
                             .onSurface
-                            .withOpacity(0.06),
+                            .withOpacity(editing ? 0.07 : 0.03),
                       ),
                     ),
                   ),
+                ),
                 // 对齐参考线
                 if (_guideX != null)
                   Positioned(
                     left: _guideX! * scale,
                     top: 0,
                     bottom: 0,
-                    child: Container(width: 1, color: Colors.amber),
+                    child: IgnorePointer(
+                        child: Container(width: 1.2, color: Colors.amber)),
                   ),
                 if (_guideY != null)
                   Positioned(
                     left: 0,
                     right: 0,
                     top: _guideY! * scale,
-                    child: Container(height: 1, color: Colors.amber),
+                    child: IgnorePointer(
+                        child: Container(height: 1.2, color: Colors.amber)),
                   ),
-                for (int i = 0; i < page.widgets.length; i++)
-                  _freeSlot(context, store, page, i, scale),
+                // 控件 + 选中框 + 缩放手柄
+                for (int i = 0; i < page.widgets.length; i++) ...[
+                  _freeCard(context, store, page, i, scale),
+                  if (editing && _selId == page.widgets[i].id)
+                    _resizeHandle(context, store, page.widgets[i], scale),
+                ],
               ],
             ),
+          ),
           ),
         ),
       );
     });
   }
 
-  Widget _freeSlot(BuildContext context, AppStore store, PanelPage page,
-      int i, double scale) {
+  Widget _freeCard(BuildContext context, AppStore store, PanelPage page, int i,
+      double scale) {
     final w = page.widgets[i];
-    final left = w.x * scale;
-    final top = w.y * scale;
-    final width = w.w * scale;
-    final height = w.h * scale;
     final editing = store.editing;
-    final selected = _dragIndex == i;
+    final selected = _selId == w.id;
+    final dragging = _dragId == w.id;
 
-    Widget card = PanelCard(
+    final Widget card = PanelCard(
       w: w,
       index: i,
-      height: height,
+      // 传设计尺寸（不是缩放后的像素），否则卡片内部的"小尺寸"判断会失效
+      height: w.h,
       freeMode: true,
       onEdit: () => _edit(context, w),
       onDelete: () => _confirmDelete(context, store, w),
     );
 
-    return Positioned(
-      left: left,
-      top: top,
-      width: width,
-      height: height,
-      child: editing
-          ? GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onPanStart: (_) {
-                _dragIndex = i;
-                _guideX = null;
-                _guideY = null;
-                setState(() {});
-              },
-              onPanUpdate: (d) {
-                if (_resizing) return;
-                var nx = w.x + d.delta.dx / scale;
-                var ny = w.y + d.delta.dy / scale;
-                // 对齐参考线：靠近其它控件边缘/中心时吸附
-                double? gx;
-                double? gy;
-                for (int j = 0; j < page.widgets.length; j++) {
-                  if (j == i) continue;
-                  final o = page.widgets[j];
-                  for (final v in [o.x, o.x + o.w / 2, o.x + o.w]) {
-                    for (final mine in [nx, nx + w.w / 2, nx + w.w]) {
-                      if ((mine - v).abs() < 5) {
-                        nx += v - mine;
-                        gx = v;
-                        break;
-                      }
-                    }
-                  }
-                  for (final v in [o.y, o.y + o.h / 2, o.y + o.h]) {
-                    for (final mine in [ny, ny + hCenter(w), ny + w.h]) {
-                      if ((mine - v).abs() < 5) {
-                        ny += v - mine;
-                        gy = v;
-                        break;
-                      }
-                    }
-                  }
-                }
-                if (!page.snap) {
-                  gx = null;
-                  gy = null;
-                }
-                store.setWidgetRect(w, nx, ny);
-                _guideX = gx;
-                _guideY = gy;
-                setState(() {});
-              },
-              onPanEnd: (_) {
-                if (!_resizing) {
-                  var x = w.x;
-                  var y = w.y;
-                  if (page.snap) {
-                    x = (x / page.grid).round() * page.grid;
-                    y = (y / page.grid).round() * page.grid;
-                  }
-                  store.setWidgetRect(w, x.clamp(0, kDesignWidth - 20),
-                      y.clamp(0, page.canvasHeight - 20),
-                      persist: true);
-                }
-                _dragIndex = null;
-                _guideX = null;
-                _guideY = null;
-                setState(() {});
-              },
-              child: Stack(
-                children: [
-                  card,
-                  Positioned(
-                    right: 0,
-                    bottom: 0,
-                    child: GestureDetector(
-                      behavior: HitTestBehavior.opaque,
-                      onPanStart: (_) {
-                        _resizing = true;
-                        _dragIndex = i;
-                      },
-                      onPanUpdate: (d) {
-                        store.setWidgetSize(
-                            w, w.w + d.delta.dx / scale, w.h + d.delta.dy / scale);
-                      },
-                      onPanEnd: (_) {
-                        _resizing = false;
-                        _dragIndex = null;
-                        store.setWidgetSize(w, w.w, w.h, persist: true);
-                      },
-                      child: Container(
-                        width: 20,
-                        height: 20,
-                        decoration: BoxDecoration(
-                          color: Theme.of(context).colorScheme.primary,
-                          borderRadius: const BorderRadius.only(
-                            topLeft: Radius.circular(8),
-                            bottomRight: Radius.circular(14),
-                          ),
-                        ),
-                        child: const Icon(Icons.open_in_full,
-                            size: 12, color: Colors.white),
-                      ),
-                    ),
-                  ),
-                  if (selected)
-                    Positioned.fill(
-                      child: IgnorePointer(
-                        child: Container(
-                          decoration: BoxDecoration(
-                            border: Border.all(
-                                color: Theme.of(context).colorScheme.primary,
-                                width: 2),
-                            borderRadius: BorderRadius.circular(16),
-                          ),
-                        ),
-                      ),
-                    ),
-                ],
+    Widget body = Stack(
+      children: [
+        // 拖动中的卡片轻微放大，视觉反馈（保持树结构不变，避免手势错位）
+        Transform.scale(scale: dragging ? 1.02 : 1.0, child: card),
+        if (selected)
+          Positioned.fill(
+            child: IgnorePointer(
+              child: Container(
+                decoration: BoxDecoration(
+                  border: Border.all(
+                      color: Theme.of(context).colorScheme.primary, width: 1.6),
+                  borderRadius: BorderRadius.circular(16),
+                ),
               ),
-            )
-          : card,
+            ),
+          ),
+      ],
+    );
+
+    if (editing) {
+      body = GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        // 从按下那一刻算位移，手指移动多少卡片就走多少（否则会被 18px 触摸阈值吞掉）
+        dragStartBehavior: DragStartBehavior.down,
+        onTap: () => setState(() => _selId = w.id),
+        onPanStart: (d) {
+          // 同一时间只允许一个控件在被拖动（多指/残留手势都不会牵连其它控件）
+          if (_gestureBusy && _dragId != w.id) return;
+          _dragId = w.id;
+          _resizeId = null;
+          _selId = w.id;
+          _origin = Rect.fromLTWH(w.x, w.y, w.w, w.h);
+          _moved = Offset.zero;
+          setState(() {
+            _guideX = null;
+            _guideY = null;
+          });
+        },
+        onPanUpdate: (d) {
+          if (_dragId != w.id) return;
+          _onDrag(store, page, d.delta, scale);
+        },
+        onPanEnd: (_) => _onDragEnd(store, page),
+        onPanCancel: () => _onDragEnd(store, page),
+        child: body,
+      );
+    }
+
+    return Positioned(
+      // key 必须唯一：否则重建后手势会串到别的控件上（"拖一个动好几个"的根因）
+      key: ValueKey('card_${w.id}'),
+      left: w.x * scale,
+      top: w.y * scale,
+      width: w.w * scale,
+      height: w.h * scale,
+      child: body,
     );
   }
 
-  double hCenter(PanelWidget w) => w.h / 2;
+  /// 拖动：用「起点矩形 + 累计位移」计算，避免逐帧累加漂移；只在阈值内做对齐吸附
+  void _onDrag(AppStore store, PanelPage page, Offset delta, double scale) {
+    final w = _byId(page, _dragId);
+    if (w == null) return;
+    final origin = _origin ?? Rect.fromLTWH(w.x, w.y, w.w, w.h);
+    _moved += delta;
+    var nx = origin.left + _moved.dx / scale;
+    var ny = origin.top + _moved.dy / scale;
+
+    double? gx;
+    double? gy;
+    if (page.snap) {
+      const thr = 4.0;
+      var bestX = thr;
+      var bestY = thr;
+      double? adjX;
+      double? adjY;
+      final mx = [nx, nx + w.w / 2, nx + w.w];
+      final my = [ny, ny + w.h / 2, ny + w.h];
+
+      for (final o in page.widgets) {
+        if (o.id == w.id) continue;
+        for (final m in mx) {
+          for (final t in [o.x, o.x + o.w / 2, o.x + o.w]) {
+            final d = (t - m).abs();
+            if (d < bestX) {
+              bestX = d;
+              adjX = t - m;
+              gx = t;
+            }
+          }
+        }
+        for (final m in my) {
+          for (final t in [o.y, o.y + o.h / 2, o.y + o.h]) {
+            final d = (t - m).abs();
+            if (d < bestY) {
+              bestY = d;
+              adjY = t - m;
+              gy = t;
+            }
+          }
+        }
+      }
+      // 画布左右/上下边界也能吸附
+      for (final m in mx) {
+        for (final t in [0.0, kDesignWidth]) {
+          final d = (t - m).abs();
+          if (d < bestX) {
+            bestX = d;
+            adjX = t - m;
+            gx = t;
+          }
+        }
+      }
+      for (final m in my) {
+        for (final t in [0.0, page.canvasHeight]) {
+          final d = (t - m).abs();
+          if (d < bestY) {
+            bestY = d;
+            adjY = t - m;
+            gy = t;
+          }
+        }
+      }
+      if (adjX != null) nx += adjX;
+      if (adjY != null) ny += adjY;
+    }
+
+    final maxX = kDesignWidth - w.w;
+    final maxY = page.canvasHeight - w.h;
+    nx = nx.clamp(0.0, maxX < 0 ? 0.0 : maxX).toDouble();
+    ny = ny.clamp(0.0, maxY < 0 ? 0.0 : maxY).toDouble();
+
+    store.setWidgetRect(w, nx, ny);
+    setState(() {
+      _guideX = gx;
+      _guideY = gy;
+    });
+  }
+
+  void _onDragEnd(AppStore store, PanelPage page) {
+    final w = _byId(page, _dragId);
+    setState(_resetGesture);
+    if (w != null) store.setWidgetRect(w, w.x, w.y, persist: true);
+  }
+
+  Widget _resizeHandle(
+      BuildContext context, AppStore store, PanelWidget w, double scale) {
+    final left = (w.x + w.w) * scale - 22;
+    final top = (w.y + w.h) * scale - 22;
+    return Positioned(
+      key: ValueKey('handle_${w.id}'),
+      left: left < 0 ? 0 : left,
+      top: top < 0 ? 0 : top,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        dragStartBehavior: DragStartBehavior.down,
+        onPanStart: (d) {
+          if (_gestureBusy && _resizeId != w.id) return;
+          _resizeId = w.id;
+          _dragId = null;
+          _selId = w.id;
+          _origin = Rect.fromLTWH(w.x, w.y, w.w, w.h);
+          _moved = Offset.zero;
+        },
+        onPanUpdate: (d) {
+          if (_resizeId != w.id) return;
+          final target = _byId(store.page, _resizeId) ?? w;
+          final origin = _origin ?? Rect.fromLTWH(w.x, w.y, w.w, w.h);
+          _moved += d.delta;
+          store.setWidgetSize(target, origin.width + _moved.dx / scale,
+              origin.height + _moved.dy / scale);
+        },
+        onPanEnd: (_) {
+          final target = _byId(store.page, _resizeId) ?? w;
+          setState(_resetGesture);
+          store.setWidgetSize(target, target.w, target.h, persist: true);
+        },
+        onPanCancel: () => setState(_resetGesture),
+        child: Container(
+          width: 26,
+          height: 26,
+          decoration: BoxDecoration(
+            color: Theme.of(context).colorScheme.primary,
+            borderRadius: const BorderRadius.only(
+              topLeft: Radius.circular(9),
+              bottomRight: Radius.circular(15),
+            ),
+            boxShadow: const [
+              BoxShadow(color: Colors.black26, blurRadius: 3, spreadRadius: 0)
+            ],
+          ),
+          alignment: Alignment.bottomRight,
+          child: const Padding(
+            padding: EdgeInsets.all(3),
+            child: Icon(Icons.open_in_full, size: 13, color: Colors.white),
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _emptyHint(BuildContext context) => Padding(
         padding: const EdgeInsets.only(top: 80),
@@ -633,7 +806,7 @@ class _PanelScreenState extends State<PanelScreen> {
             const Text('这个页面是空的，点右下角添加控件',
                 style: TextStyle(fontSize: 13)),
             const SizedBox(height: 6),
-            Text('自由画布模式下可随意拖动摆放、拉右下角改大小',
+            Text('自由画布模式下按住控件就能拖到任意位置，右下角方块改大小',
                 style: TextStyle(
                     fontSize: 10,
                     color: Theme.of(context)
@@ -648,6 +821,95 @@ class _PanelScreenState extends State<PanelScreen> {
     Navigator.push(
       context,
       MaterialPageRoute(builder: (_) => EditWidgetScreen(w)),
+    );
+  }
+
+  /// 网格页点卡片：直接改宽度档位 / 高度档位（不用进编辑页也能放大缩小）
+  Future<void> _quickSize(
+      BuildContext context, AppStore store, PanelWidget w) async {
+    await showModalBottomSheet(
+      context: context,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      builder: (_) => StatefulBuilder(
+        builder: (ctx, setS) => SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                    '大小 · ${w.title.isEmpty ? widgetTypeName(w.type) : w.title}',
+                    style: const TextStyle(
+                        fontSize: 15, fontWeight: FontWeight.bold)),
+                const SizedBox(height: 10),
+                const Text('宽度', style: TextStyle(fontSize: 11)),
+                const SizedBox(height: 5),
+                Wrap(spacing: 6, children: [
+                  for (int cs = 1; cs <= 4; cs++)
+                    ChoiceChip(
+                      label: Text(['1/4 行', '半行', '3/4 行', '整行'][cs - 1],
+                          style: const TextStyle(fontSize: 10)),
+                      visualDensity: VisualDensity.compact,
+                      selected: w.colSpan == cs,
+                      onSelected: (_) {
+                        w.colSpan = cs;
+                        w.span = cs >= 4 ? 2 : 1;
+                        store.applyWidgetChange();
+                        setS(() {});
+                      },
+                    ),
+                ]),
+                const SizedBox(height: 10),
+                const Text('高度', style: TextStyle(fontSize: 11)),
+                const SizedBox(height: 5),
+                Wrap(spacing: 6, runSpacing: 4, children: [
+                  for (int i = 0; i < PanelWidget.heightLevels.length; i++)
+                    ChoiceChip(
+                      label: Text(
+                          ['迷你', '超小', '小', '标准', '大', '特大'][i],
+                          style: const TextStyle(fontSize: 10)),
+                      visualDensity: VisualDensity.compact,
+                      selected: w.heightLevel == i,
+                      onSelected: (_) {
+                        w.heightLevel = i;
+                        store.applyWidgetChange();
+                        setS(() {});
+                      },
+                    ),
+                ]),
+                const SizedBox(height: 12),
+                Row(children: [
+                  TextButton.icon(
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      _confirmDelete(ctx, store, w);
+                    },
+                    icon: const Icon(Icons.delete_outline,
+                        size: 17, color: Colors.red),
+                    label:
+                        const Text('删除', style: TextStyle(color: Colors.red)),
+                  ),
+                  const Spacer(),
+                  OutlinedButton(
+                    onPressed: () {
+                      Navigator.pop(ctx);
+                      _edit(context, w);
+                    },
+                    child: const Text('更多参数'),
+                  ),
+                  const SizedBox(width: 8),
+                  FilledButton(
+                    onPressed: () => Navigator.pop(ctx),
+                    child: const Text('完成'),
+                  ),
+                ]),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 

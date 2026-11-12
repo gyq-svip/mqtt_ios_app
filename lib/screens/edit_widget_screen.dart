@@ -211,10 +211,12 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
             const SizedBox(height: 6),
             Wrap(
               spacing: 6,
+              runSpacing: 4,
               children: [
-                for (int i = 0; i < 5; i++)
+                for (int i = 0; i < PanelWidget.heightLevels.length; i++)
                   ChoiceChip(
-                    label: Text(['超小', '小', '标准', '大', '超大'][i],
+                    label: Text(
+                        '${['迷你', '超小', '小', '标准', '大', '特大'][i]} ${PanelWidget.heightLevels[i].toStringAsFixed(0)}',
                         style: const TextStyle(fontSize: 10)),
                     visualDensity: VisualDensity.compact,
                     selected: w.heightLevel == i,
@@ -224,21 +226,43 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
             ),
             const SizedBox(height: 8),
           ],
-          const Text('宽度', style: TextStyle(fontSize: 11)),
+          const Text('宽度（4 列网格，可做出小按钮）',
+              style: TextStyle(fontSize: 11)),
           const SizedBox(height: 6),
-          Row(children: [
-            ChoiceChip(
-              label: const Text('半行'),
-              selected: w.span == 1,
-              onSelected: (_) => setState(() => w.span = 1),
+          Wrap(
+            spacing: 6,
+            runSpacing: 4,
+            children: [
+              for (int cs = 1; cs <= 4; cs++)
+                ChoiceChip(
+                  label: Text(['1/4 行', '半行', '3/4 行', '整行'][cs - 1],
+                      style: const TextStyle(fontSize: 10)),
+                  visualDensity: VisualDensity.compact,
+                  selected: w.colSpan == cs,
+                  onSelected: (_) => setState(() {
+                    w.colSpan = cs;
+                    w.span = cs >= 4 ? 2 : 1;
+                  }),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: OutlinedButton.icon(
+              onPressed: () => setState(() {
+                w.colSpan = 1;
+                w.span = 1;
+                w.heightLevel = 0;
+                w.w = 72;
+                w.h = 36;
+                ctl('w').text = '72';
+                ctl('h').text = '36';
+              }),
+              icon: const Icon(Icons.smart_button_outlined, size: 16),
+              label: const Text('一键设为迷你按钮（红外遥控用）'),
             ),
-            const SizedBox(width: 8),
-            ChoiceChip(
-              label: const Text('整行'),
-              selected: w.span == 2,
-              onSelected: (_) => setState(() => w.span = 2),
-            ),
-          ]),
+          ),
           if (_free) ...[
             const SizedBox(height: 10),
             const Text('自由画布尺寸（设计像素，画布宽 360）',
@@ -255,10 +279,11 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
               spacing: 6,
               children: [
                 for (final preset in [
-                  ('超小按钮', 56.0, 40.0),
-                  ('小按钮', 88.0, 52.0),
-                  ('方块', 104.0, 104.0),
-                  ('横条', 200.0, 56.0),
+                  ('迷你键', 48.0, 32.0),
+                  ('超小按钮', 56.0, 36.0),
+                  ('小按钮', 76.0, 44.0),
+                  ('方块', 88.0, 88.0),
+                  ('横条', 200.0, 48.0),
                   ('半屏', 168.0, 140.0),
                   ('整行', 336.0, 120.0),
                 ])
