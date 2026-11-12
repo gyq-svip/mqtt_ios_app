@@ -1,9 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../app_store.dart';
-import 'relay_screen.dart';
-import 'sensors_screen.dart';
-import 'custom_screen.dart';
+import 'panel_screen.dart';
+import 'debug_screen.dart';
 import 'settings_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -15,52 +14,88 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   int _tab = 0;
-  final List<Widget> _pages = const [
-    RelayScreen(),
-    SensorsScreen(),
-    CustomScreen(),
-    SettingsScreen(),
-  ];
 
   @override
   Widget build(BuildContext context) {
     final store = Provider.of<AppStore>(context);
+    final cs = Theme.of(context).colorScheme;
     return Scaffold(
       appBar: AppBar(
-        title: const Text('MQTT 控制台'),
+        title: Row(
+          children: [
+            Icon(Icons.hub_outlined, size: 20, color: cs.primary),
+            const SizedBox(width: 8),
+            const Text('MQTT 面板', style: TextStyle(fontSize: 17)),
+          ],
+        ),
         actions: [
-          Row(
-            children: [
-              Icon(store.connected ? Icons.wifi : Icons.wifi_off, size: 16),
-              const SizedBox(width: 4),
-              Text(store.status, style: const TextStyle(fontSize: 12)),
-              const SizedBox(width: 8),
-              TextButton(
-                onPressed: () =>
-                    store.connected ? store.disconnect() : store.connect(),
-                child: Text(
-                  store.connected ? '断开' : '连接',
-                  style: const TextStyle(color: Colors.white),
-                ),
+          // 连接状态胶囊
+          GestureDetector(
+            onTap: () =>
+                store.connected ? store.disconnect() : store.connect(),
+            child: Container(
+              margin: const EdgeInsets.only(right: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+              decoration: BoxDecoration(
+                color: (store.connected ? Colors.green : Colors.orange)
+                    .withOpacity(0.16),
+                borderRadius: BorderRadius.circular(20),
               ),
-              const SizedBox(width: 8),
-            ],
+              child: Row(
+                children: [
+                  Icon(
+                    store.connected ? Icons.wifi : Icons.wifi_off,
+                    size: 13,
+                    color: store.connected ? Colors.green : Colors.orange,
+                  ),
+                  const SizedBox(width: 5),
+                  Text(store.status,
+                      style: TextStyle(
+                          fontSize: 11,
+                          color: store.connected
+                              ? Colors.green
+                              : Colors.orange)),
+                ],
+              ),
+            ),
           ),
+          // 编辑模式开关（只在面板页显示）
+          if (_tab == 0)
+            IconButton(
+              tooltip: store.editing ? '完成编辑' : '编辑布局',
+              icon: Icon(
+                  store.editing ? Icons.done : Icons.edit_outlined,
+                  size: 20,
+                  color: store.editing ? cs.primary : null),
+              onPressed: () => store.setEditing(!store.editing),
+            ),
+          const SizedBox(width: 4),
         ],
       ),
-      body: _pages[_tab],
-      bottomNavigationBar: BottomNavigationBar(
-        currentIndex: _tab,
-        onTap: (i) => setState(() => _tab = i),
-        type: BottomNavigationBarType.fixed,
-        items: const [
-          BottomNavigationBarItem(icon: Icon(Icons.power), label: '设备'),
-          BottomNavigationBarItem(
-              icon: Icon(Icons.thermostat), label: '传感器'),
-          BottomNavigationBarItem(
-              icon: Icon(Icons.touch_app), label: '自定义'),
-          BottomNavigationBarItem(
-              icon: Icon(Icons.settings), label: '设置'),
+      body: IndexedStack(
+        index: _tab,
+        children: const [
+          PanelScreen(),
+          DebugScreen(),
+          SettingsScreen(),
+        ],
+      ),
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _tab,
+        onDestinationSelected: (i) => setState(() => _tab = i),
+        destinations: const [
+          NavigationDestination(
+              icon: Icon(Icons.dashboard_outlined),
+              selectedIcon: Icon(Icons.dashboard),
+              label: '面板'),
+          NavigationDestination(
+              icon: Icon(Icons.terminal_outlined),
+              selectedIcon: Icon(Icons.terminal),
+              label: '调试'),
+          NavigationDestination(
+              icon: Icon(Icons.settings_outlined),
+              selectedIcon: Icon(Icons.settings),
+              label: '设置'),
         ],
       ),
     );

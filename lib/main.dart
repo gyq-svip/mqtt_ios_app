@@ -7,7 +7,6 @@ void main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final store = AppStore();
   await store.load();
-  // 启动自动连接（用户可在设置里关掉）
   if (store.config.autoConnect) {
     store.connect();
   }
@@ -22,14 +21,34 @@ void main() async {
 class MyApp extends StatelessWidget {
   const MyApp({super.key});
 
+  ThemeData _theme(bool dark) {
+    final base = ThemeData(
+      useMaterial3: true,
+      brightness: dark ? Brightness.dark : Brightness.light,
+      colorScheme: ColorScheme.fromSeed(
+        seedColor: const Color(0xFF26C6DA),
+        brightness: dark ? Brightness.dark : Brightness.light,
+      ),
+    );
+    return base.copyWith(
+      appBarTheme: AppBarTheme(
+        centerTitle: false,
+        elevation: 0,
+        backgroundColor: dark ? const Color(0xFF0D141B) : null,
+      ),
+      scaffoldBackgroundColor: dark ? const Color(0xFF0D141B) : const Color(0xFFF4F7F9),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final dark = Provider.of<AppStore>(context).darkMode;
     return MaterialApp(
-      title: 'MQTT 控制台',
-      theme: ThemeData(
-        primarySwatch: Colors.teal,
-        useMaterial3: true,
-      ),
+      title: 'MQTT 面板',
+      debugShowCheckedModeBanner: false,
+      theme: _theme(false),
+      darkTheme: _theme(true),
+      themeMode: dark ? ThemeMode.dark : ThemeMode.light,
       home: const HomeScreen(),
     );
   }
