@@ -30,8 +30,12 @@ class MqttService {
       ..port = cfg.port
       ..keepAlivePeriod = 30
       ..logging(on: false)
-      ..onDisconnected = () => onStatus?.call(false)
-      ..onConnected = () => onStatus?.call(true)
+      ..onDisconnected = () {
+        onStatus?.call(false);
+      }
+      ..onConnected = () {
+        onStatus?.call(true);
+      }
       ..onSubscribed = (_) {}
       ..setProtocolV311(); // ★ 必须 3.1.1，PicoMQTT 不支持 5.0
 
