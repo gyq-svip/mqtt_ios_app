@@ -205,6 +205,23 @@ PanelWidget sampleWidget(PanelWidgetType t, String id) {
         span: 2,
         color: 0xFFFFA726,
       );
+    case PanelWidgetType.remote:
+      return PanelWidget(
+        id: id,
+        type: t,
+        title: '电视遥控',
+        // 按键发到 ir/<节点>/cmd，payload 模板里 {code} 会被按键的红外编码替换
+        pubTopic: 'ir/living/cmd',
+        payload: '{"cmd":"send","code":"{code}"}',
+        remoteCols: 3,
+        remoteButtons: defaultRemoteButtons(),
+        w: 336,
+        h: 264,
+        heightLevel: 4,
+        colSpan: 4,
+        span: 2,
+        color: 0xFF26C6DA,
+      );
   }
 }
 
@@ -238,6 +255,8 @@ String widgetHint(PanelWidgetType t) {
     case PanelWidgetType.camera:
       return '填摄像头的 MJPEG 地址（ESP32-CAM 一般是 http://IP/stream 或 :81/stream）。';
     case PanelWidgetType.console:
-      return '把调试页搬到面板上：看收发日志 + 直接发一条测试消息。';
+      return '日志 + 手动发布（原「调试」页功能都在这里）：可过滤、按时清理、直接发一条测试消息。';
+    case PanelWidgetType.remote:
+      return '红外遥控：按键网格，点一下把编码发到「发布主题」。先在「管理 → 红外学习」学编码，再来这里配按键。';
   }
 }

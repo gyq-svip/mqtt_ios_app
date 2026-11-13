@@ -1,0 +1,348 @@
+// 遥控器按键编辑器：增删按键、改名字 / 编码 / 颜色，支持从红外学习库导入。
+import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
+
+import '../app_store.dart';
+import '../models.dart';
+
+class _BtnEdit {
+  final TextEditingController label;
+  final TextEditingController code;
+  int color;
+
+  _BtnEdit(RemoteButton b)
+      : label = TextEditingController(text: b.label),
+        code = TextEditingController(text: b.code),
+        color = b.color;
+
+  RemoteButton toButton() => RemoteButton(
+        label: label.text.trim(),
+        code: code.text.trim(),
+        color: color,
+      );
+
+  void dispose() {
+    label.dispose();
+    code.dispose();
+  }
+}
+
+const List<Color> _palette = [
+  Color(0xFF26C6DA),
+  Color(0xFF42A5F5),
+  Color(0xFF66BB6A),
+  Color(0xFFFFA726),
+  Color(0xFFEF5350),
+  Color(0xFFAB47BC),
+  Color(0xFFEC407A),
+  Color(0xFF607D8B),
+];
+
+class RemoteEditScreen extends StatefulWidget {
+  final PanelWidget widget;
+
+  const RemoteEditScreen(this.widget, {super.key});
+
+  @override
+  State<RemoteEditScreen> createState() => _RemoteEditScreenState();
+}
+
+class _RemoteEditScreenState extends State<RemoteEditScreen> {
+  late List<_BtnEdit> _btns;
+  late int _cols;
+
+  @override
+  void initState() {
+    super.initState();
+    _cols = widget.widget.remoteCols.clamp(2, 6);
+    final src = widget.widget.remoteButtons.isEmpty
+        ? defaultRemoteButtons()
+        : widget.widget.remoteButtons;
+    _btns = src.map((e) => _BtnEdit(e)).toList();
+  }
+
+  @override
+  void dispose() {
+    for (final b in _btns) {
+      b.dispose();
+    }
+    super.dispose();
+  }
+
+  void _add([RemoteButton? from]) {
+    setState(() => _btns.add(_BtnEdit(from ??
+        RemoteButton(label: '按键${_btns.length + 1}', code: ''))));
+  }
+
+  Future<void> _importFromLibrary() async {
+    final store = Provider.of<AppStore>(context, listen: false);
+    if (store.irCodes.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('红外库里还没有编码，先在上一个页面「开始学习」')));
+      return;
+    }
+    await showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Padding(
+              padding: EdgeInsets.fromLTRB(16, 14, 16, 6),
+              child: Text('从红外库选一个编码',
+                  style:
+                      TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
+            ),
+            Flexible(
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final c in store.irCodes)
+                    ListTile(
+                      dense: true,
+                      title: Text(c.name.isEmpty ? '未命名' : c.name,
+                          style: const TextStyle(fontSize: 13)),
+                      subtitle: Text(c.code,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                              fontFamily: 'monospace', fontSize: 10)),
+                      trailing: const Icon(Icons.add_circle_outline, size: 18),
+                      onTap: () {
+                        Navigator.pop(ctx);
+                        _add(RemoteButton(
+                            label: c.name.isEmpty ? '按键' : c.name,
+                            code: c.code));
+                      },
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _pickColor(_BtnEdit b) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
+          child: Wrap(
+            spacing: 10,
+            runSpacing: 10,
+            children: [
+              for (final c in _palette)
+                GestureDetector(
+                  onTap: () {
+                    setState(() => b.color = c.value);
+                    Navigator.pop(ctx);
+                  },
+                  child: Container(
+                    width: 34,
+                    height: 34,
+                    decoration: BoxDecoration(
+                      color: c,
+                      shape: BoxShape.circle,
+                      border: b.color == c.value
+                          ? Border.all(color: Colors.white, width: 2.4)
+                          : null,
+                    ),
+                  ),
+                ),
+              GestureDetector(
+                onTap: () {
+                  setState(() => b.color = 0);
+                  Navigator.pop(ctx);
+                },
+                child: Container(
+                  width: 34,
+                  height: 34,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                        color: Theme.of(ctx).colorScheme.outline, width: 1.4),
+                  ),
+                  child: const Icon(Icons.format_color_reset, size: 16),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _save() {
+    final w = PanelWidget.fromJson(widget.widget.toJson());
+    w.remoteCols = _cols;
+    w.remoteButtons = _btns
+        .map((e) => e.toButton())
+        .where((e) => e.label.isNotEmpty || e.code.isNotEmpty)
+        .toList();
+    // 按键变多时把卡片高度补够，免得挤在一起
+    final rows = (w.remoteButtons.length / _cols).ceil();
+    final need = 26 + rows * 44.0 + 10;
+    if (w.h < need) w.h = need;
+    Navigator.pop(context, w);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('遥控器按键'),
+        actions: [
+          TextButton(
+            onPressed: () {
+              for (final b in _btns) {
+                b.dispose();
+              }
+              _btns = defaultRemoteButtons().map((e) => _BtnEdit(e)).toList();
+              setState(() {});
+            },
+            child: const Text('恢复默认', style: TextStyle(fontSize: 12)),
+          ),
+          TextButton(onPressed: _save, child: const Text('保存')),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(12),
+        children: [
+          Row(children: [
+            const Text('每行按键数', style: TextStyle(fontSize: 12)),
+            const SizedBox(width: 10),
+            for (final c in [2, 3, 4, 5]) ...[
+              ChoiceChip(
+                label: Text('$c'),
+                visualDensity: VisualDensity.compact,
+                selected: _cols == c,
+                onSelected: (_) => setState(() => _cols = c),
+              ),
+              const SizedBox(width: 5),
+            ],
+          ]),
+          const SizedBox(height: 8),
+          Text(
+            '编码支持：NEC:0x20DF10EF、RAW:9000,4500,... 或任意自定义内容。'
+            '点按键时按控件的「发送模板」发出去（默认 {"cmd":"send","code":"{code}"}）。',
+            style: TextStyle(
+                fontSize: 10, height: 1.5, color: cs.onSurface.withOpacity(0.55)),
+          ),
+          const SizedBox(height: 10),
+          for (int i = 0; i < _btns.length; i++) _row(i),
+          const SizedBox(height: 6),
+          Row(children: [
+            OutlinedButton.icon(
+              onPressed: () => _add(),
+              icon: const Icon(Icons.add, size: 16),
+              label: const Text('加一个按键'),
+            ),
+            const SizedBox(width: 8),
+            OutlinedButton.icon(
+              onPressed: _importFromLibrary,
+              icon: const Icon(Icons.sensors, size: 16),
+              label: const Text('从红外库导入'),
+            ),
+          ]),
+          const SizedBox(height: 30),
+        ],
+      ),
+    );
+  }
+
+  Widget _row(int i) {
+    final b = _btns[i];
+    final cs = Theme.of(context).colorScheme;
+    final c = b.color != 0 ? Color(b.color) : cs.primary;
+    return Card(
+      margin: const EdgeInsets.only(bottom: 8),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(8, 6, 6, 8),
+        child: Column(
+          children: [
+            Row(children: [
+              GestureDetector(
+                onTap: () => _pickColor(b),
+                child: Container(
+                  width: 22,
+                  height: 22,
+                  decoration: BoxDecoration(
+                    color: c,
+                    shape: BoxShape.circle,
+                    border: Border.all(color: c.withOpacity(0.5)),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: TextField(
+                  controller: b.label,
+                  style: const TextStyle(fontSize: 12),
+                  decoration: const InputDecoration(
+                    labelText: '按键名字',
+                    hintText: '电源 / 音量+',
+                    isDense: true,
+                    contentPadding:
+                        EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: '上移',
+                icon: const Icon(Icons.arrow_upward, size: 16),
+                visualDensity: VisualDensity.compact,
+                onPressed: i == 0
+                    ? null
+                    : () => setState(() {
+                          final x = _btns.removeAt(i);
+                          _btns.insert(i - 1, x);
+                        }),
+              ),
+              IconButton(
+                tooltip: '下移',
+                icon: const Icon(Icons.arrow_downward, size: 16),
+                visualDensity: VisualDensity.compact,
+                onPressed: i == _btns.length - 1
+                    ? null
+                    : () => setState(() {
+                          final x = _btns.removeAt(i);
+                          _btns.insert(i + 1, x);
+                        }),
+              ),
+              IconButton(
+                tooltip: '删除',
+                icon: const Icon(Icons.close, size: 16, color: Colors.red),
+                visualDensity: VisualDensity.compact,
+                onPressed: () => setState(() {
+                  _btns.removeAt(i).dispose();
+                }),
+              ),
+            ]),
+            const SizedBox(height: 6),
+            TextField(
+              controller: b.code,
+              style: const TextStyle(fontFamily: 'monospace', fontSize: 11),
+              decoration: const InputDecoration(
+                labelText: '红外编码 / 自定义内容',
+                hintText: 'NEC:0x20DF10EF',
+                isDense: true,
+                contentPadding:
+                    EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                border: OutlineInputBorder(),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

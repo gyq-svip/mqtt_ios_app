@@ -5,6 +5,8 @@ import '../app_store.dart';
 import '../models.dart';
 import '../widget_library.dart';
 import '../widgets/panel_card.dart';
+import 'ir_learn_screen.dart';
+import 'remote_edit_screen.dart';
 
 const List<Color> kPalette = [
   Color(0xFF26C6DA),
@@ -228,7 +230,8 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
         t == PanelWidgetType.button ||
         t == PanelWidgetType.slider ||
         t == PanelWidgetType.joystick ||
-        t == PanelWidgetType.dpad;
+        t == PanelWidgetType.dpad ||
+        t == PanelWidgetType.remote;
     final usesJson = t == PanelWidgetType.switcher ||
         t == PanelWidgetType.value ||
         t == PanelWidgetType.chart ||
@@ -245,6 +248,7 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
     final isConsole = t == PanelWidgetType.console;
     final isSwitch = t == PanelWidgetType.switcher;
     final isButton = t == PanelWidgetType.button;
+    final isRemote = t == PanelWidgetType.remote;
 
     return Scaffold(
       appBar: AppBar(
@@ -818,6 +822,75 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
             ],
           ],
 
+          // ---------------- 红外遥控 ----------------
+          if (isRemote) ...[
+            _section('红外遥控按键'),
+            _tf('payload', '发送模板（{code} 换成按键编码）',
+                hint: '{"cmd":"send","code":"{code}"}'),
+            Row(children: [
+              const Text('每行按键数', style: TextStyle(fontSize: 11)),
+              const SizedBox(width: 8),
+              for (final c in [2, 3, 4, 5]) ...[
+                ChoiceChip(
+                  label: Text('$c'),
+                  visualDensity: VisualDensity.compact,
+                  selected: w.remoteCols == c,
+                  onSelected: (_) => setState(() => w.remoteCols = c),
+                ),
+                const SizedBox(width: 5),
+              ],
+            ]),
+            const SizedBox(height: 8),
+            Row(children: [
+              FilledButton.icon(
+                onPressed: _openRemoteEditor,
+                icon: const Icon(Icons.apps, size: 16),
+                label: Text('编辑按键（${w.remoteButtons.length}）'),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                onPressed: () async {
+                  await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                          builder: (_) => const IrLearnScreen()));
+                  if (mounted) setState(() {});
+                },
+                icon: const Icon(Icons.sensors, size: 16),
+                label: const Text('去学习编码'),
+              ),
+            ]),
+            Text(
+              '按键可以自己加/改名/换色，编码从「管理 → 红外学习」学，或者直接粘贴 '
+              'NEC:0x20DF10EF 这种字符串。点按键会按上面的模板发到「发布主题」。',
+              style: TextStyle(
+                  fontSize: 10,
+                  height: 1.5,
+                  color: cs.onSurface.withOpacity(0.55)),
+            ),
+          ],
+
+          if (widget.existing != null) ...[
+            _section('位置'),
+            Row(children: [
+              OutlinedButton.icon(
+                onPressed: () => _moveToPage(copy: false),
+                icon: const Icon(Icons.drive_file_move_outline, size: 16),
+                label: const Text('移到其他页面'),
+              ),
+              const SizedBox(width: 8),
+              OutlinedButton.icon(
+                onPressed: () => _moveToPage(copy: true),
+                icon: const Icon(Icons.copy_all_outlined, size: 16),
+                label: const Text('复制到其他页面'),
+              ),
+            ]),
+            Text('整页整理时用：把这一块搬到别的房间页面，不用重新配一遍。',
+                style: TextStyle(
+                    fontSize: 10,
+                    color: cs.onSurface.withOpacity(0.55))),
+          ],
+
           const SizedBox(height: 16),
           FilledButton.icon(
             onPressed: _save,
@@ -828,6 +901,94 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
         ],
       ),
     );
+  }
+
+  /// 打开按键编辑器（改名字/编码/颜色、增删按键）
+  Future<void> _openRemoteEditor() async {
+    _collect();
+    final res = await Navigator.push<PanelWidget>(
+      context,
+      MaterialPageRoute(builder: (_) => RemoteEditScreen(w)),
+    );
+    if (res != null && mounted) {
+      setState(() {
+        w.remoteButtons = res.remoteButtons;
+        w.remoteCols = res.remoteCols;
+        w.h = res.h;
+      });
+    }
+  }
+
+  /// 把控件移到 / 复制到另一个页面
+  Future<void> _moveToPage({required bool copy}) async {
+    final store = Provider.of<AppStore>(context, listen: false);
+    _collect();
+    final me = widget.existing;
+    final targets = <int>[];
+    for (int i = 0; i < store.pages.length; i++) {
+      if (i != store.currentPage) targets.add(i);
+    }
+    if (targets.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('只有一个页面，先在面板顶栏加一个页面再搬')));
+      return;
+    }
+    final pick = await showModalBottomSheet<int>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 14, 16, 6),
+              child: Text('${copy ? '复制' : '移动'}到哪个页面？',
+                  style: const TextStyle(
+                      fontSize: 15, fontWeight: FontWeight.bold)),
+            ),
+            Flexible(
+              child: ListView(
+                shrinkWrap: true,
+                children: [
+                  for (final i in targets)
+                    ListTile(
+                      dense: true,
+                      leading: const Icon(Icons.dashboard_outlined, size: 20),
+                      title: Text(store.pages[i].name,
+                          style: const TextStyle(fontSize: 13)),
+                      subtitle: Text(
+                          store.pages[i].cat.trim().isEmpty
+                              ? '未分类'
+                              : store.pages[i].cat,
+                          style: const TextStyle(fontSize: 10)),
+                      onTap: () => Navigator.pop(ctx, i),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (pick == null || !mounted) return;
+    if (copy) {
+      final c = PanelWidget.fromJson(w.toJson());
+      c.id = 'w${DateTime.now().microsecondsSinceEpoch}';
+      store.addWidgetToPage(pick, c);
+    } else if (me != null) {
+      store.updateWidget(me, w);
+      store.moveWidgetToPage(w, pick);
+    }
+    if (!mounted) return;
+    Navigator.pop(context); // 回面板
+    store.switchPage(pick);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      duration: const Duration(milliseconds: 1600),
+      content: Text('已${copy ? '复制' : '移动'}到「${store.pages[pick].name}」'),
+    ));
   }
 
   /// 一行颜色选择（用于按钮常态/按下、开关开/关）

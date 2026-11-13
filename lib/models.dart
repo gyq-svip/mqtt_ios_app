@@ -121,6 +121,10 @@ const double kFreePad = 12;
 class PanelPage {
   String id;
   String name;
+
+  /// 分类 / 房间：例如「客厅」「卧室」「开关类」「传感器类」。
+  /// 空表示未分类（标签栏里排在最前面）。
+  String cat;
   int icon;
   PanelLayout layout;
   double canvasHeight; // 自由画布高度（设计像素）
@@ -131,6 +135,7 @@ class PanelPage {
   PanelPage({
     required this.id,
     this.name = '新页面',
+    this.cat = '',
     this.icon = 0,
     this.layout = PanelLayout.free,
     this.canvasHeight = 900,
@@ -142,6 +147,7 @@ class PanelPage {
   Map<String, dynamic> toJson() => {
         'id': id,
         'name': name,
+        'cat': cat,
         'icon': icon,
         'layout': layout.name,
         'canvasHeight': canvasHeight,
@@ -153,6 +159,7 @@ class PanelPage {
   factory PanelPage.fromJson(Map<String, dynamic> j) => PanelPage(
         id: j['id'] ?? 'p${DateTime.now().microsecondsSinceEpoch}',
         name: j['name'] ?? '新页面',
+        cat: j['cat'] ?? '',
         icon: j['icon'] ?? 0,
         layout: PanelLayout.values.firstWhere(
           (e) => e.name == j['layout'],
@@ -214,6 +221,7 @@ enum PanelWidgetType {
   gauge, // 指针式仪表盘（车速表）
   camera, // 摄像头画面（MJPEG 流）
   console, // 调试台（日志 + 手动发布）
+  remote, // 红外遥控器（自定义按键网格）
 }
 
 String widgetTypeName(PanelWidgetType t) {
@@ -246,6 +254,8 @@ String widgetTypeName(PanelWidgetType t) {
       return '摄像头';
     case PanelWidgetType.console:
       return '调试台';
+    case PanelWidgetType.remote:
+      return '红外遥控';
   }
 }
 
@@ -372,6 +382,10 @@ class PanelWidget {
   String url; // 摄像头 MJPEG 流地址
   double warnAt; // 仪表红区起点，0=自动（80% 量程）
 
+  // 红外遥控器：按键网格 + 每行几个
+  List<RemoteButton> remoteButtons;
+  int remoteCols;
+
   // 摇杆
   bool joySendContinuous; // 拖动持续发送，否则松手才发
   int joyIntervalMs; // 持续发送节流
@@ -423,6 +437,8 @@ class PanelWidget {
     this.buttonMode = 0,
     this.url = '',
     this.warnAt = 0,
+    List<RemoteButton>? remoteButtons,
+    this.remoteCols = 3,
     this.joySendContinuous = true,
     this.joyIntervalMs = 120,
     this.joyReturnCenter = true,
@@ -430,6 +446,7 @@ class PanelWidget {
     this.joyTopicY = '',
   })  : colSpan = colSpan ?? (span >= 2 ? 4 : 2),
         series = series ?? [],
+        remoteButtons = remoteButtons ?? [],
         rules = rules ?? [];
 
   Map<String, dynamic> toJson() => {
@@ -476,6 +493,8 @@ class PanelWidget {
         'buttonMode': buttonMode,
         'url': url,
         'warnAt': warnAt,
+        'remoteButtons': remoteButtons.map((e) => e.toJson()).toList(),
+        'remoteCols': remoteCols,
         'joySendContinuous': joySendContinuous,
         'joyIntervalMs': joyIntervalMs,
         'joyReturnCenter': joyReturnCenter,
@@ -534,6 +553,10 @@ class PanelWidget {
         buttonMode: j['buttonMode'] ?? 0,
         url: j['url'] ?? '',
         warnAt: (j['warnAt'] as num?)?.toDouble() ?? 0,
+        remoteButtons: (j['remoteButtons'] as List? ?? [])
+            .map((e) => RemoteButton.fromJson(e))
+            .toList(),
+        remoteCols: j['remoteCols'] ?? 3,
         joySendContinuous: j['joySendContinuous'] ?? true,
         joyIntervalMs: j['joyIntervalMs'] ?? 120,
         joyReturnCenter: j['joyReturnCenter'] ?? true,
@@ -765,4 +788,236 @@ Set<String> templateTopics(String tpl) {
     if (topic.isNotEmpty) out.add(topic);
   }
   return out;
+}
+
+// ---------------- 红外遥控 ----------------
+
+/// 遥控器上的一个按键：显示什么字 + 发什么红外编码（也可以是任意自定义内容）
+class RemoteButton {
+  String label;
+  String code; // NEC:0x20DF10EF / RAW:9000,4500,... / 也可填任意 payload
+  int color; // 0 = 用控件主题色
+  int icon; // 图标索引，0 = 无
+
+  RemoteButton({
+    this.label = '',
+    this.code = '',
+    this.color = 0,
+    this.icon = 0,
+  });
+
+  Map<String, dynamic> toJson() =>
+      {'label': label, 'code': code, 'color': color, 'icon': icon};
+
+  factory RemoteButton.fromJson(Map<String, dynamic> j) => RemoteButton(
+        label: j['label'] ?? '',
+        code: j['code'] ?? '',
+        color: j['color'] ?? 0,
+        icon: j['icon'] ?? 0,
+      );
+}
+
+/// 常用遥控按键（新建遥控器控件时默认给这一套，能直接看到效果）
+List<RemoteButton> defaultRemoteButtons() => [
+      RemoteButton(label: '电源', code: 'NEC:0x20DF10EF', color: 0xFFEF5350),
+      RemoteButton(label: '音量+', code: 'NEC:0x20DF40BF'),
+      RemoteButton(label: '音量-', code: 'NEC:0x20DFC03F'),
+      RemoteButton(label: '静音', code: 'NEC:0x20DF906F'),
+      RemoteButton(label: '频道+', code: 'NEC:0x20DF00FF'),
+      RemoteButton(label: '频道-', code: 'NEC:0x20DF807F'),
+      RemoteButton(label: '上', code: 'NEC:0x20DF02FD'),
+      RemoteButton(label: '确定', code: 'NEC:0x20DF22DD', color: 0xFF26C6DA),
+      RemoteButton(label: '返回', code: 'NEC:0x20DF14EB'),
+      RemoteButton(label: '主页', code: 'NEC:0x20DFC23D'),
+    ];
+
+/// 学习到的一条红外编码（本地库存）
+class IrCode {
+  String id;
+  String name;
+  String code; // 编码原文
+  String node; // 学习它的节点主题前缀，例如 ir/living
+  int ts;
+
+  IrCode({
+    required this.id,
+    this.name = '',
+    this.code = '',
+    this.node = '',
+    this.ts = 0,
+  });
+
+  Map<String, dynamic> toJson() =>
+      {'id': id, 'name': name, 'code': code, 'node': node, 'ts': ts};
+
+  factory IrCode.fromJson(Map<String, dynamic> j) => IrCode(
+        id: j['id'] ?? 'ir${DateTime.now().microsecondsSinceEpoch}',
+        name: j['name'] ?? '',
+        code: j['code'] ?? '',
+        node: j['node'] ?? '',
+        ts: (j['ts'] as num?)?.toInt() ?? 0,
+      );
+}
+
+// ---------------- 定时任务 / 场景 / 操作记录 ----------------
+
+/// 一步动作：往某个主题发一条内容（delay 从上一动作算起）
+class ActionStep {
+  String topic;
+  String payload;
+  int delayMs;
+
+  ActionStep({this.topic = '', this.payload = '', this.delayMs = 0});
+
+  Map<String, dynamic> toJson() =>
+      {'topic': topic, 'payload': payload, 'delayMs': delayMs};
+
+  factory ActionStep.fromJson(Map<String, dynamic> j) => ActionStep(
+        topic: j['topic'] ?? '',
+        payload: j['payload'] ?? '',
+        delayMs: (j['delayMs'] as num?)?.toInt() ?? 0,
+      );
+}
+
+/// 场景：一组动作（一键执行；也能被定时任务调用）
+class Scene {
+  String id;
+  String name;
+  List<ActionStep> steps;
+
+  Scene({required this.id, this.name = '新场景', List<ActionStep>? steps})
+      : steps = steps ?? [];
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'steps': steps.map((e) => e.toJson()).toList(),
+      };
+
+  factory Scene.fromJson(Map<String, dynamic> j) => Scene(
+        id: j['id'] ?? 'sc${DateTime.now().microsecondsSinceEpoch}',
+        name: j['name'] ?? '新场景',
+        steps: (j['steps'] as List? ?? [])
+            .map((e) => ActionStep.fromJson(e))
+            .toList(),
+      );
+}
+
+/// 定时任务：每天（或指定星期）在某个时刻执行一个场景 / 一条指令
+class ScheduledTask {
+  String id;
+  String name;
+  int hour;
+  int minute;
+
+  /// 1=周一 … 7=周日；空 = 每天
+  List<int> weekdays;
+
+  bool enabled;
+
+  /// 二选一：引用场景（sceneId 非空）或直接发一条（topic/payload）
+  String sceneId;
+  String topic;
+  String payload;
+
+  /// 上次执行标记（yyyy-mm-dd hh:mm），避免同一分钟内重复触发
+  String lastRun;
+
+  ScheduledTask({
+    required this.id,
+    this.name = '新定时',
+    this.hour = 8,
+    this.minute = 0,
+    List<int>? weekdays,
+    this.enabled = true,
+    this.sceneId = '',
+    this.topic = '',
+    this.payload = '',
+    this.lastRun = '',
+  }) : weekdays = weekdays ?? [];
+
+  String get timeText =>
+      '${hour.toString().padLeft(2, '0')}:${minute.toString().padLeft(2, '0')}';
+
+  String get repeatText {
+    if (weekdays.isEmpty) return '每天';
+    if (weekdays.length == 7) return '每天';
+    if (weekdays.length == 5 &&
+        weekdays.every((e) => e >= 1 && e <= 5)) {
+      return '工作日';
+    }
+    final sorted = [...weekdays]..sort();
+    return sorted.map((d) => kWeekdayShort[d - 1]).join('、');
+  }
+
+  /// 今天这个时刻该不该跑
+  bool dueAt(DateTime now) {
+    if (!enabled) return false;
+    if (now.hour != hour || now.minute != minute) return false;
+    if (weekdays.isNotEmpty && !weekdays.contains(now.weekday)) return false;
+    return lastRun != _runKey(now);
+  }
+
+  String _runKey(DateTime now) =>
+      '${now.year}-${now.month}-${now.day} ${now.hour}:${now.minute}';
+
+  void markRun(DateTime now) => lastRun = _runKey(now);
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'hour': hour,
+        'minute': minute,
+        'weekdays': weekdays,
+        'enabled': enabled,
+        'sceneId': sceneId,
+        'topic': topic,
+        'payload': payload,
+        'lastRun': lastRun,
+      };
+
+  factory ScheduledTask.fromJson(Map<String, dynamic> j) => ScheduledTask(
+        id: j['id'] ?? 'tk${DateTime.now().microsecondsSinceEpoch}',
+        name: j['name'] ?? '新定时',
+        hour: (j['hour'] as num?)?.toInt() ?? 8,
+        minute: (j['minute'] as num?)?.toInt() ?? 0,
+        weekdays: List<int>.from(
+            (j['weekdays'] as List? ?? []).map((e) => (e as num).toInt())),
+        enabled: j['enabled'] ?? true,
+        sceneId: j['sceneId'] ?? '',
+        topic: j['topic'] ?? '',
+        payload: j['payload'] ?? '',
+        lastRun: j['lastRun'] ?? '',
+      );
+}
+
+const List<String> kWeekdayShort = ['一', '二', '三', '四', '五', '六', '日'];
+const List<String> kWeekdayFull = [
+  '周一',
+  '周二',
+  '周三',
+  '周四',
+  '周五',
+  '周六',
+  '周日'
+];
+
+/// 一条操作记录（谁在什么时候开关了什么）
+class OpRecord {
+  final int ts;
+  final String kind; // 手动 / 定时 / 场景 / 遥控 / 系统
+  final String title;
+  final String detail;
+
+  const OpRecord(this.ts, this.kind, this.title, this.detail);
+
+  Map<String, dynamic> toJson() =>
+      {'ts': ts, 'kind': kind, 'title': title, 'detail': detail};
+
+  factory OpRecord.fromJson(Map<String, dynamic> j) => OpRecord(
+        (j['ts'] as num?)?.toInt() ?? 0,
+        j['kind'] ?? '',
+        j['title'] ?? '',
+        j['detail'] ?? '',
+      );
 }

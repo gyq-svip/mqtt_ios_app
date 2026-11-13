@@ -2,6 +2,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart' show HapticFeedback;
 import 'models.dart';
 import 'mqtt_service.dart';
 import 'net_diag.dart';
@@ -13,6 +14,24 @@ class AppStore extends ChangeNotifier {
   int currentPage = 0;
   bool editing = false;
   bool darkMode = true;
+
+  /// 点控件时给一下震动反馈（可在设置里关）
+  bool haptics = true;
+
+  /// 面板上左右滑动切换页面
+  bool swipePages = true;
+
+  // ---- 管理页数据 ----
+  List<ScheduledTask> tasks = [];
+  List<Scene> scenes = [];
+  List<OpRecord> ops = [];
+  List<IrCode> irCodes = [];
+
+  /// 红外节点主题前缀（学到的编码按这个节点发送）
+  String irNode = 'ir/living';
+
+  Timer? _taskTimer;
+  bool _runningTasks = false;
 
   /// 后台常驻（Android 前台服务，锁屏/切后台也不掉线）
   bool keepAlive = false;
@@ -61,7 +80,17 @@ class AppStore extends ChangeNotifier {
   @override
   void dispose() {
     _retryTimer?.cancel();
+    _taskTimer?.cancel();
+    _saveTimer?.cancel();
     super.dispose();
+  }
+
+  Timer? _saveTimer;
+
+  /// 操作记录这类高频写入做点防抖，别每次都整份落盘
+  void _saveSoon() {
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(milliseconds: 1200), () => save());
   }
 
   void _cancelRetry() {
@@ -102,7 +131,7 @@ class AppStore extends ChangeNotifier {
     if (s.contains('host is down') || code == 64) {
       return '网关不在线：确认 ${config.host} 设备已通电并连上 WiFi';
     }
-    return raw.isEmpty ? '未知原因（见调试页日志）' : raw;
+    return raw.isEmpty ? '未知原因（面板加个「调试台」控件可看收发日志）' : raw;
   }
 
   PanelPage get page => pages.isEmpty
@@ -350,12 +379,24 @@ class AppStore extends ChangeNotifier {
     final j = await AppStorage.load();
     if (j.isEmpty) {
       pages = defaultPages();
+      scenes = _sampleScenes();
       currentPage = 0;
     } else {
       config = MqttConfig.fromJson(j['config'] ?? {});
       darkMode = j['darkMode'] ?? true;
+      haptics = j['haptics'] ?? true;
+      swipePages = j['swipePages'] ?? true;
       keepAlive = j['keepAlive'] ?? false;
       networkPrimed = j['networkPrimed'] ?? false;
+      irNode = j['irNode'] ?? 'ir/living';
+      tasks = (j['tasks'] as List? ?? [])
+          .map((e) => ScheduledTask.fromJson(e))
+          .toList();
+      scenes =
+          (j['scenes'] as List? ?? []).map((e) => Scene.fromJson(e)).toList();
+      ops = (j['ops'] as List? ?? []).map((e) => OpRecord.fromJson(e)).toList();
+      irCodes =
+          (j['irCodes'] as List? ?? []).map((e) => IrCode.fromJson(e)).toList();
       pages = (j['pages'] as List? ?? [])
           .map((e) => PanelPage.fromJson(e))
           .toList();
@@ -420,8 +461,20 @@ class AppStore extends ChangeNotifier {
             .toList();
       }
     }
+    _startTaskTimer();
     notifyListeners();
   }
+
+  /// 首次安装给两个能直接用的示例场景（不会自己执行，点一下才跑）
+  List<Scene> _sampleScenes() => [
+        Scene(id: 'sc_home', name: '回家', steps: [
+          ActionStep(topic: 'cmd/relay1', payload: 'JDQaon'),
+          ActionStep(topic: 'cmd/relay1', payload: 'JDQbon', delayMs: 400),
+        ]),
+        Scene(id: 'sc_leave', name: '离家', steps: [
+          ActionStep(topic: 'cmd/relay1', payload: 'JDQalloff'),
+        ]),
+      ];
 
   /// 对已经是 pages 格式的旧配置做一次性升级
   void _upgradeAllPages(List<PanelPage> list) {
@@ -488,13 +541,20 @@ class AppStore extends ChangeNotifier {
   Future<void> save() async => AppStorage.save(toJson());
 
   Map<String, dynamic> toJson() => {
-        'schema': 5,
+        'schema': 6,
         'config': config.toJson(),
         'darkMode': darkMode,
+        'haptics': haptics,
+        'swipePages': swipePages,
         'keepAlive': keepAlive,
         'networkPrimed': networkPrimed,
+        'irNode': irNode,
         'currentPage': currentPage,
         'pages': pages.map((e) => e.toJson()).toList(),
+        'tasks': tasks.map((e) => e.toJson()).toList(),
+        'scenes': scenes.map((e) => e.toJson()).toList(),
+        'ops': ops.take(400).map((e) => e.toJson()).toList(),
+        'irCodes': irCodes.map((e) => e.toJson()).toList(),
         'relays': relays.map((e) => e.toJson()).toList(),
         'monitors': monitors.map((e) => e.toJson()).toList(),
         'actions': actions.map((e) => e.toJson()).toList(),
@@ -611,9 +671,190 @@ class AppStore extends ChangeNotifier {
   }
 
   void publish(String topic, String payload,
-      {bool retain = false, int qos = 0}) {
-    _mqtt.publish(topic, payload, retain: retain, qos: qos);
+      {bool retain = false, int qos = 0, String? op, String kind = '手动'}) {
+    if (topic.trim().isEmpty) return;
+    _mqtt.publish(topic.trim(), payload, retain: retain, qos: qos);
     _addLog('out', topic, payload);
+    if (op != null && op.trim().isNotEmpty) {
+      recordOp(kind, op, '$topic → $payload');
+    }
+  }
+
+  /// 点按的触感反馈（设置里可关）
+  void haptic() {
+    if (!haptics) return;
+    HapticFeedback.selectionClick();
+  }
+
+  // ---------------- 操作记录 ----------------
+  /// 记一条「几点开关了什么」，最新的在最前
+  void recordOp(String kind, String title, String detail) {
+    ops.insert(
+        0, OpRecord(DateTime.now().millisecondsSinceEpoch, kind, title, detail));
+    if (ops.length > 400) ops.removeRange(400, ops.length);
+    _saveSoon();
+  }
+
+  void clearOps() {
+    ops.clear();
+    save();
+    notifyListeners();
+  }
+
+  /// 清掉 older 之前的记录
+  void clearOpsBefore(Duration older) {
+    final cut = DateTime.now().subtract(older).millisecondsSinceEpoch;
+    ops.removeWhere((e) => e.ts < cut);
+    save();
+    notifyListeners();
+  }
+
+  // ---------------- 场景 / 定时任务 ----------------
+  void addScene(Scene s) {
+    scenes.add(s);
+    save();
+    notifyListeners();
+  }
+
+  void updateScene(Scene old, Scene s) {
+    final i = scenes.indexOf(old);
+    if (i < 0) {
+      scenes.add(s);
+    } else {
+      scenes[i] = s;
+    }
+    save();
+    notifyListeners();
+  }
+
+  void removeScene(Scene s) {
+    scenes.remove(s);
+    // 引用了这个场景的定时任务改回「没有动作」，避免跑空
+    for (final t in tasks) {
+      if (t.sceneId == s.id) t.sceneId = '';
+    }
+    save();
+    notifyListeners();
+  }
+
+  /// 执行一个场景：按步骤依次发消息（每步可带延时）
+  Future<void> runScene(Scene s, {String kind = '场景'}) async {
+    for (final st in s.steps) {
+      if (st.topic.trim().isEmpty) continue;
+      if (st.delayMs > 0) {
+        await Future.delayed(
+            Duration(milliseconds: st.delayMs.clamp(0, 60000)));
+      }
+      publish(st.topic, st.payload);
+    }
+    recordOp(kind, s.name, '执行 ${s.steps.where((e) => e.topic.trim().isNotEmpty).length} 步');
+    save();
+    notifyListeners();
+  }
+
+  void addTask(ScheduledTask t) {
+    tasks.add(t);
+    save();
+    notifyListeners();
+  }
+
+  void updateTask(ScheduledTask old, ScheduledTask t) {
+    final i = tasks.indexOf(old);
+    if (i < 0) {
+      tasks.add(t);
+    } else {
+      tasks[i] = t;
+    }
+    save();
+    notifyListeners();
+  }
+
+  void removeTask(ScheduledTask t) {
+    tasks.remove(t);
+    save();
+    notifyListeners();
+  }
+
+  void setTaskEnabled(ScheduledTask t, bool v) {
+    t.enabled = v;
+    save();
+    notifyListeners();
+  }
+
+  /// 立即执行一次（调试定时任务用，不影响下次定时）
+  Future<void> runTaskNow(ScheduledTask t) async {
+    final name = t.name.isEmpty ? '定时任务' : t.name;
+    if (t.sceneId.isNotEmpty) {
+      for (final s in scenes) {
+        if (s.id == t.sceneId) {
+          await runScene(s, kind: '定时');
+          return;
+        }
+      }
+    }
+    if (t.topic.trim().isEmpty) return;
+    publish(t.topic, t.payload, op: '定时 · $name', kind: '定时');
+    save();
+    notifyListeners();
+  }
+
+  /// 每 15 秒对一次表：整分钟到的任务执行一次（lastRun 防止同分钟重复）
+  void _startTaskTimer() {
+    _taskTimer?.cancel();
+    _taskTimer = Timer.periodic(const Duration(seconds: 15), (_) => checkTasks());
+    Timer(const Duration(milliseconds: 1200), checkTasks);
+  }
+
+  Future<void> checkTasks() async {
+    if (_runningTasks || tasks.isEmpty) return;
+    final now = DateTime.now();
+    final due = tasks.where((t) => t.dueAt(now)).toList();
+    if (due.isEmpty) return;
+    _runningTasks = true;
+    for (final t in due) {
+      t.markRun(now);
+      await runTaskNow(t);
+    }
+    _runningTasks = false;
+    save();
+    notifyListeners();
+  }
+
+  // ---------------- 红外编码库 ----------------
+  void addIrCode(IrCode c) {
+    irCodes.insert(0, c);
+    if (irCodes.length > 200) irCodes.removeRange(200, irCodes.length);
+    save();
+    notifyListeners();
+  }
+
+  void removeIrCode(IrCode c) {
+    irCodes.remove(c);
+    save();
+    notifyListeners();
+  }
+
+  void setIrNode(String node) {
+    irNode = node.trim();
+    save();
+    notifyListeners();
+  }
+
+  /// 往红外节点发一条命令（cmd 主题固定 <node>/cmd）
+  void irCommand(String body, {String? op}) {
+    final node = irNode.trim().isEmpty ? 'ir/living' : irNode.trim();
+    publish('$node/cmd', body, op: op, kind: '遥控');
+  }
+
+  /// 发一条红外编码（协议：{"cmd":"send","code":"..."}）
+  void irSend(String code, {String? op}) {
+    final escaped = code.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
+    irCommand('{"cmd":"send","code":"$escaped"}', op: op);
+  }
+
+  /// 让节点进入学习模式（协议：{"cmd":"learn","timeout":20}）
+  void irLearnStart({int seconds = 20}) {
+    irCommand('{"cmd":"learn","timeout":$seconds}', op: '开始学习红外码');
   }
 
   void _onStatus(bool c) {
@@ -746,28 +987,27 @@ class AppStore extends ChangeNotifier {
   /// 摇杆反而变成要滑动才能摸到。现在每次改动后自动算一次。
   void fitCanvas({bool persist = true}) {
     if (pages.isEmpty) return;
-    final p = page;
-    if (p.layout != PanelLayout.free) return;
+    if (_fitPage(page) && persist) save();
+    notifyListeners();
+  }
+
+  /// 把某一页的画布高度收到「最下面那个控件 + 24」，返回是否有变化
+  bool _fitPage(PanelPage p) {
+    if (p.layout != PanelLayout.free) return false;
     if (p.widgets.isEmpty) {
-      if (p.canvasHeight != 420) {
-        p.canvasHeight = 420;
-        if (persist) save();
-        notifyListeners();
-      }
-      return;
+      if (p.canvasHeight == 420) return false;
+      p.canvasHeight = 420;
+      return true;
     }
     var bottom = 0.0;
     for (final w in p.widgets) {
       final b = w.y + w.h;
       if (b > bottom) bottom = b;
     }
-    // 底部留 24 设计像素余量，最少 420
     final target = (bottom + 24).clamp(420.0, 4000.0).toDouble();
-    if ((target - p.canvasHeight).abs() >= 1) {
-      p.canvasHeight = target;
-      if (persist) save();
-      notifyListeners();
-    }
+    if ((target - p.canvasHeight).abs() < 1) return false;
+    p.canvasHeight = target;
+    return true;
   }
 
   /// 按控件自带的宽度/高度档位重新自动排一遍（拖动乱了可以一键复原）
@@ -783,6 +1023,25 @@ class AppStore extends ChangeNotifier {
     pages[i].snap = v;
     save();
     notifyListeners();
+  }
+
+  /// 页面分类（房间 / 类型），标签栏会按分类分组显示
+  void setPageCat(int i, String cat) {
+    if (i < 0 || i >= pages.length) return;
+    pages[i].cat = cat.trim();
+    save();
+    notifyListeners();
+  }
+
+  /// 现有的所有分类（保持出现顺序，去重）
+  List<String> pageCats() {
+    final out = <String>[];
+    for (final p in pages) {
+      final c = p.cat.trim();
+      if (c.isEmpty) continue;
+      if (!out.contains(c)) out.add(c);
+    }
+    return out;
   }
 
   void setCanvasHeight(int i, double v) {
@@ -822,6 +1081,23 @@ class AppStore extends ChangeNotifier {
       subscribeTopic(t);
     }
     fitCanvas(persist: false);
+    save();
+    notifyListeners();
+  }
+
+  /// 直接加到指定页面（复制控件 / 新控件指定页时用）
+  void addWidgetToPage(int pageIndex, PanelWidget w) {
+    if (pageIndex < 0 || pageIndex >= pages.length) return;
+    _placeOnPage(pages[pageIndex], w);
+    _fitPage(pages[pageIndex]);
+    subscribeTopic(w.topic);
+    for (final c in w.series) {
+      subscribeTopic(c.topic);
+    }
+    if (w.type == PanelWidgetType.console) subscribeTopic('#');
+    for (final t in templateTopics(w.text)) {
+      subscribeTopic(t);
+    }
     save();
     notifyListeners();
   }
@@ -868,6 +1144,45 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// 把控件移到另一页（原页面里删掉）
+  void moveWidgetToPage(PanelWidget w, int target, {int? fromIndex}) {
+    final src = fromIndex ?? currentPage;
+    if (target < 0 || target >= pages.length || target == src) return;
+    pages[src].widgets.remove(w);
+    _placeOnPage(pages[target], w);
+    _fitPage(pages[src]);
+    _fitPage(pages[target]);
+    save();
+    notifyListeners();
+  }
+
+  /// 把控件复制到另一页（原页面保留），返回副本
+  PanelWidget copyWidgetToPage(PanelWidget w, int target) {
+    final copy = PanelWidget.fromJson(w.toJson());
+    copy.id = 'w${DateTime.now().microsecondsSinceEpoch}';
+    _placeOnPage(pages[target], copy);
+    _fitPage(pages[target]);
+    save();
+    notifyListeners();
+    return copy;
+  }
+
+  /// 放到目标页面已有内容的下方居中（自由画布），网格页直接追加
+  void _placeOnPage(PanelPage p, PanelWidget w) {
+    if (p.layout == PanelLayout.free) {
+      var bottom = 12.0;
+      for (final o in p.widgets) {
+        final b = o.y + o.h + 8;
+        if (b > bottom) bottom = b;
+      }
+      final maxX = kDesignWidth - w.w;
+      w.x = ((kDesignWidth - w.w) / 2).clamp(0.0, maxX < 0 ? 0.0 : maxX)
+          .toDouble();
+      w.y = bottom;
+    }
+    p.widgets.add(w);
+  }
+
   /// 自由画布：移动控件位置（拖动中不写盘，结束时再 save）
   void setWidgetRect(PanelWidget w, double x, double y,
       {bool persist = false}) {
@@ -898,6 +1213,18 @@ class AppStore extends ChangeNotifier {
 
   void setDarkMode(bool v) {
     darkMode = v;
+    save();
+    notifyListeners();
+  }
+
+  void setHaptics(bool v) {
+    haptics = v;
+    save();
+    notifyListeners();
+  }
+
+  void setSwipePages(bool v) {
+    swipePages = v;
     save();
     notifyListeners();
   }
@@ -1000,7 +1327,18 @@ class AppStore extends ChangeNotifier {
       final j = jsonDecode(s) as Map<String, dynamic>;
       config = MqttConfig.fromJson(j['config'] ?? {});
       darkMode = j['darkMode'] ?? true;
+      haptics = j['haptics'] ?? haptics;
+      swipePages = j['swipePages'] ?? swipePages;
       keepAlive = j['keepAlive'] ?? keepAlive;
+      irNode = j['irNode'] ?? irNode;
+      tasks = (j['tasks'] as List? ?? [])
+          .map((e) => ScheduledTask.fromJson(e))
+          .toList();
+      scenes =
+          (j['scenes'] as List? ?? []).map((e) => Scene.fromJson(e)).toList();
+      ops = (j['ops'] as List? ?? []).map((e) => OpRecord.fromJson(e)).toList();
+      irCodes =
+          (j['irCodes'] as List? ?? []).map((e) => IrCode.fromJson(e)).toList();
       pages = (j['pages'] as List? ?? [])
           .map((e) => PanelPage.fromJson(e))
           .toList();

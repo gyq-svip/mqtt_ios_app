@@ -67,21 +67,22 @@ class ChartPainter extends CustomPainter {
       ..strokeWidth = 1;
 
     // ---- 左侧刻度列：每条线一列，颜色跟着线走 ----
+    // 列宽压到很窄（原来 26~30），因为刻度太宽会把绘图区吃掉；
+    // 数值本身有末端气泡跟着曲线走，所以刻度只留上/中/下三个参考值。
     var axisCount = showAxis ? math.min(lines.length, 4) : 0;
-    var perCol = 30.0;
-    if (size.width < 260) perCol = 26;
-    // 列太宽会把绘图区挤没，动态收窄
-    while (axisCount > 1 && size.width - 8 - perCol * axisCount < 80) {
-      perCol -= 2;
-      if (perCol <= 20) {
-        axisCount = 1;
+    var perCol = 20.0;
+    if (size.width < 300) perCol = 18;
+    while (axisCount > 1 && size.width - 4 - perCol * axisCount < 90) {
+      perCol -= 1;
+      if (perCol < 15) {
+        axisCount = axisCount > 2 ? 2 : 1;
         break;
       }
     }
-    final leftPad = showAxis ? 4 + perCol * axisCount : 6.0;
-    final rightPad = showAxis ? 10.0 : 6.0;
-    const top = 12.0;
-    final bottom = size.height - (showAxis ? 16.0 : 6.0);
+    final leftPad = showAxis ? 2 + perCol * axisCount : 6.0;
+    final rightPad = showAxis ? 6.0 : 6.0;
+    const top = 8.0;
+    final bottom = size.height - (showAxis ? 14.0 : 6.0);
     final l = leftPad;
     final r = size.width - rightPad;
     final w = r - l;
@@ -91,33 +92,31 @@ class ChartPainter extends CustomPainter {
     if (showAxis && w > 20 && h > 10) {
       for (int j = 0; j < axisCount && j < lines.length; j++) {
         final ln = lines[j];
-        final colRight = 4 + perCol * (j + 1) - 3;
+        final colRight = 2 + perCol * (j + 1) - 2;
         var lo = ln.minV;
         var hi = ln.maxV;
         if (hi - lo < 0.0001) hi = lo + 1;
+        // 小数位按量程收一下，避免 "23.45" 这种挤爆窄列
+        final span = (hi - lo).abs();
+        final dec = span < 2 ? 1 : 0;
         for (int i = 0; i <= 2; i++) {
           final y = top + h * i / 2;
           final v = hi - (hi - lo) * i / 2;
           _drawText(
             canvas,
-            fmtAxisNum(v, ln.decimals),
+            fmtAxisNum(v, dec),
             Offset(colRight, y),
-            8,
-            ln.color.withOpacity(0.9),
+            7,
+            ln.color.withOpacity(0.85),
             alignRight: true,
             alignCenterY: true,
           );
-          // 小色条，进一步表明这个刻度属于哪条线
-          canvas.drawRect(
-            Rect.fromLTWH(colRight + 3, y - 0.6, 4, 1.2),
-            Paint()..color = ln.color.withOpacity(0.8),
-          );
         }
-        if (ln.unit.isNotEmpty && h > 60) {
-          _drawText(canvas, ln.unit, Offset(colRight, top - 10), 7,
-              ln.color.withOpacity(0.65),
-              alignRight: true);
-        }
+        // 极细色条，标出这列属于哪条线
+        canvas.drawRect(
+          Rect.fromLTWH(colRight + 1, top, 1.4, h),
+          Paint()..color = ln.color.withOpacity(0.28),
+        );
       }
     }
 
@@ -152,6 +151,9 @@ class ChartPainter extends CustomPainter {
         lines.map((e) => e.points.length).fold<int>(0, (a, b) => b > a ? b : a);
     if (maxLen <= 0) return;
     final denom = (maxLen - 1) < 1 ? 1 : (maxLen - 1);
+
+    // 每条线末端的数值气泡（画完曲线再统一画，保证压在最上层）
+    final tips = <({Color color, String text, Offset at})>[];
 
     for (final line in lines) {
       if (line.points.isEmpty) continue;
@@ -207,6 +209,44 @@ class ChartPainter extends CustomPainter {
           Paint()
             ..color = line.color.withOpacity(0.25)
             ..style = PaintingStyle.fill);
+      tips.add((
+        color: line.color,
+        text: fmtAxisNum(line.points.last.v, line.decimals),
+        at: tip,
+      ));
+    }
+
+    // ---- 末端数值气泡：跟着曲线高低走，一眼看出当前是多少 ----
+    final used = <Rect>[];
+    for (final t in tips) {
+      final tp = TextPainter(
+        text: TextSpan(
+          text: t.text,
+          style: const TextStyle(
+              fontSize: 8.5,
+              fontWeight: FontWeight.bold,
+              color: Colors.white),
+        ),
+        textDirection: TextDirection.ltr,
+      )..layout();
+      final bw = tp.width + 7;
+      const bh = 13.0;
+      var by = t.at.dy - bh / 2;
+      // 和其它气泡撞了就往下让
+      for (int k = 0; k < 8; k++) {
+        final hit = used.firstWhere(
+            (rc) => by < rc.bottom + 1 && by + bh > rc.top - 1,
+            orElse: () => Rect.zero);
+        if (hit == Rect.zero) break;
+        by = hit.bottom + 1;
+      }
+      by = by.clamp(top, bottom - bh);
+      final bx = t.at.dx - bw - 2;
+      final rr = RRect.fromRectAndRadius(
+          Rect.fromLTWH(bx, by, bw, bh), const Radius.circular(4));
+      canvas.drawRRect(rr, Paint()..color = t.color.withOpacity(0.94));
+      tp.paint(canvas, Offset(bx + 3.5, by + (bh - tp.height) / 2));
+      used.add(Rect.fromLTWH(bx, by, bw, bh));
     }
 
     // ---- 底部时间刻度 ----

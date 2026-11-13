@@ -484,6 +484,24 @@ class _SettingsScreenState extends State<SettingsScreen> {
           contentPadding: EdgeInsets.zero,
           onChanged: (v) => store.setDarkMode(v),
         ),
+        SwitchListTile(
+          title: const Text('点控件时震动反馈', style: TextStyle(fontSize: 13)),
+          subtitle: const Text('开关 / 按键 / 方向键 / 滑杆松手都会轻震一下',
+              style: TextStyle(fontSize: 10)),
+          value: store.haptics,
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          onChanged: (v) => store.setHaptics(v),
+        ),
+        SwitchListTile(
+          title: const Text('左右滑动切换页面', style: TextStyle(fontSize: 13)),
+          subtitle: const Text('在面板空白处横滑换页（滑杆、摇杆不受影响）',
+              style: TextStyle(fontSize: 10)),
+          value: store.swipePages,
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          onChanged: (v) => store.setSwipePages(v),
+        ),
 
         // ---- 面板管理 ----
         _head('面板管理'),

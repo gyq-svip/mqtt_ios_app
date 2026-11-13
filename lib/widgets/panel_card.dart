@@ -8,6 +8,7 @@ import '../app_store.dart';
 import '../mjpeg.dart';
 import '../models.dart';
 import 'chart_painter.dart';
+import 'remote_card.dart';
 
 const int kIconCount = 20;
 
@@ -95,6 +96,8 @@ IconData iconForType(PanelWidgetType t) {
       return Icons.videocam_outlined;
     case PanelWidgetType.console:
       return Icons.terminal;
+    case PanelWidgetType.remote:
+      return Icons.settings_remote;
   }
 }
 
@@ -257,6 +260,8 @@ class PanelCard extends StatelessWidget {
         return _CameraBody(w: w, store: store, accent: accent, h: height);
       case PanelWidgetType.console:
         return _ConsoleBody(w: w, store: store, accent: accent, h: height);
+      case PanelWidgetType.remote:
+        return RemoteBody(w: w, store: store, accent: accent, h: height);
     }
   }
 }
@@ -384,12 +389,16 @@ class _SwitchBody extends StatelessWidget {
         w.colorOff != 0 ? Color(w.colorOff) : cs.onSurface.withOpacity(0.32);
     final cur = on ? onColor : offColor;
 
-    void toggle(bool v) => store.publish(
-          w.pubTopic.trim().isEmpty ? w.topic.trim() : w.pubTopic.trim(),
-          v ? w.payloadOn : w.payloadOff,
-          retain: w.retain,
-          qos: w.qos,
-        );
+    void toggle(bool v) {
+      store.haptic();
+      store.publish(
+        w.pubTopic.trim().isEmpty ? w.topic.trim() : w.pubTopic.trim(),
+        v ? w.payloadOn : w.payloadOff,
+        retain: w.retain,
+        qos: w.qos,
+        op: '${w.title.isEmpty ? '开关' : w.title} ${v ? '开' : '关'}',
+      );
+    }
 
     return LayoutBuilder(builder: (context, box) {
       // 超小卡片：系统 Switch 有最小点击区域，会撑破 72px 的格子，
@@ -517,8 +526,11 @@ class _ButtonBodyState extends State<_ButtonBody> {
 
   void _publish(String payload) {
     if (payload.trim().isEmpty) return;
+    widget.store.haptic();
     widget.store.publish(w.pubTopic.trim(), payload,
-        retain: w.retain, qos: w.qos);
+        retain: w.retain,
+        qos: w.qos,
+        op: w.title.trim().isEmpty ? null : w.title.trim());
   }
 
   void _tap() {
@@ -996,11 +1008,16 @@ class _SliderBodyState extends State<_SliderBody> {
             widget.store.editing ? null : (v) => setState(() => _v = v),
         onChangeEnd: widget.store.editing
             ? null
-            : (v) => widget.store.publish(
-                widget.w.pubTopic.trim(),
-                tpl.replaceAll('{v}', v.toStringAsFixed(widget.w.decimals)),
-                retain: widget.w.retain,
-                qos: widget.w.qos),
+            : (v) {
+                widget.store.haptic();
+                widget.store.publish(
+                    widget.w.pubTopic.trim(),
+                    tpl.replaceAll(
+                        '{v}', v.toStringAsFixed(widget.w.decimals)),
+                    retain: widget.w.retain,
+                    qos: widget.w.qos,
+                    op: '${widget.w.title} → ${v.toStringAsFixed(widget.w.decimals)}${widget.w.unit}');
+              },
       ),
     );
     final valueText = Text(
@@ -1454,8 +1471,12 @@ class _DpadBodyState extends State<_DpadBody> {
     final keys = widget.w.dpadKeys();
     setState(() => _pressed = i);
     if (t.isNotEmpty && keys[i].isNotEmpty) {
+      widget.store.haptic();
       widget.store.publish(t, keys[i],
-          retain: widget.w.retain, qos: widget.w.qos);
+          retain: widget.w.retain,
+          qos: widget.w.qos,
+          op: '${widget.w.title} ${['上', '下', '左', '右', '中'][i]}',
+          kind: '遥控');
     }
   }
 
@@ -1936,31 +1957,32 @@ class _GaugePainter extends CustomPainter {
           ..style = PaintingStyle.stroke
           ..strokeWidth = 1);
 
-    // 中间数值
+    // 中间数值：画在表盘内部的上方（原来放在圆心下方，占空间又挡住指针）
     final txt = known ? value.toStringAsFixed(decimals) : '--';
     final tp = TextPainter(
       text: TextSpan(
         text: txt,
         style: TextStyle(
-          fontSize: math.max(11, r * (compact ? 0.42 : 0.38)),
+          fontSize: math.max(11, r * (compact ? 0.40 : 0.36)),
           fontWeight: FontWeight.bold,
           color: known ? onSurface : onSurface.withOpacity(0.35),
         ),
       ),
       textDirection: TextDirection.ltr,
     )..layout();
-    tp.paint(canvas, Offset(c.dx - tp.width / 2, c.dy + r * 0.28));
-    if (unit.isNotEmpty && r > 30) {
+    final valueTop = c.dy - r * 0.62;
+    tp.paint(canvas, Offset(c.dx - tp.width / 2, valueTop));
+    if (unit.isNotEmpty && r > 24) {
       final up = TextPainter(
         text: TextSpan(
             text: unit,
             style: TextStyle(
-                fontSize: math.max(7, r * 0.15),
+                fontSize: math.max(7, r * 0.14),
                 color: onSurface.withOpacity(0.5))),
         textDirection: TextDirection.ltr,
       )..layout();
       up.paint(canvas,
-          Offset(c.dx - up.width / 2, c.dy + r * 0.28 + tp.height + 1));
+          Offset(c.dx - up.width / 2, valueTop + tp.height * 0.92));
     }
   }
 
@@ -2211,48 +2233,141 @@ class _ConsoleBody extends StatefulWidget {
 class _ConsoleBodyState extends State<_ConsoleBody> {
   late TextEditingController _topic;
   late TextEditingController _payload;
+  late TextEditingController _filter;
+  bool _showFilter = false;
 
   @override
   void initState() {
     super.initState();
     _topic = TextEditingController(text: widget.w.pubTopic);
     _payload = TextEditingController(text: widget.w.payload);
+    _filter = TextEditingController(text: widget.w.filter);
+    _showFilter = widget.w.filter.trim().isNotEmpty;
   }
 
   @override
   void dispose() {
     _topic.dispose();
     _payload.dispose();
+    _filter.dispose();
     super.dispose();
+  }
+
+  /// 按时清理日志（原来在全屏调试页里，现在收进控件）
+  Future<void> _clearSheet(BuildContext context) async {
+    await showModalBottomSheet<void>(
+      context: context,
+      shape: const RoundedRectangleBorder(
+          borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            for (final e in <({String label, Duration? d})>[
+              (label: '清除 2 小时前', d: const Duration(hours: 2)),
+              (label: '清除 24 小时前', d: const Duration(hours: 24)),
+              (label: '清除 7 天前', d: const Duration(days: 7)),
+              (label: '全部清空', d: null),
+            ])
+              ListTile(
+                dense: true,
+                title: Text(e.label,
+                    style: TextStyle(
+                        fontSize: 13,
+                        color: e.d == null ? Colors.red : null)),
+                onTap: () {
+                  Navigator.pop(ctx);
+                  if (e.d == null) {
+                    widget.store.clearLogs();
+                  } else {
+                    widget.store.clearLogsBefore(e.d!);
+                  }
+                  if (mounted) setState(() {});
+                },
+              ),
+          ],
+        ),
+      ),
+    );
   }
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final logs = widget.store.logsFor(widget.w.filter).reversed.take(60).toList();
-    final showPub = widget.h > 120;
+    final w = widget.w;
+    final h = widget.h;
+    final logs = widget.store.logsFor(_filter.text).reversed.take(80).toList();
+    final canFilter = h > 96;
+    final inlineFilter = canFilter && _showFilter && h > 150;
+    final showPub = h > 118;
+    final tiny = h < 46;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(7, 5, 7, 5),
+      padding: EdgeInsets.fromLTRB(7, tiny ? 3 : 5, 7, 5),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(children: [
-            Icon(iconFor(widget.w), size: 12, color: widget.accent),
-            const SizedBox(width: 4),
-            Expanded(
-                child: _title(widget.w.title, widget.accent,
-                    size: titlePx(widget.w, 10))),
-            GestureDetector(
-              onTap: () {
-                widget.store.clearLogs();
-                setState(() {});
-              },
-              child: Text('清空',
-                  style: TextStyle(
-                      fontSize: 9,
-                      color: cs.onSurface.withOpacity(0.55))),
+          if (!tiny)
+            Row(children: [
+              Icon(iconFor(w), size: 12, color: widget.accent),
+              const SizedBox(width: 4),
+              Expanded(
+                  child: _title(w.title, widget.accent, size: titlePx(w, 10))),
+              if (canFilter)
+                GestureDetector(
+                  onTap: () {
+                    setState(() => _showFilter = !_showFilter);
+                    if (!_showFilter) {
+                      _filter.clear();
+                      w.filter = '';
+                      widget.store.applyWidgetChange();
+                    }
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 3),
+                    child: Icon(
+                      _showFilter ? Icons.filter_alt : Icons.filter_alt_outlined,
+                      size: 13,
+                      color: _showFilter
+                          ? widget.accent
+                          : cs.onSurface.withOpacity(0.5),
+                    ),
+                  ),
+                ),
+              GestureDetector(
+                onTap: () => _clearSheet(context),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 3),
+                  child: Icon(Icons.delete_outline,
+                      size: 14, color: cs.onSurface.withOpacity(0.55)),
+                ),
+              ),
+            ]),
+          if (inlineFilter) ...[
+            const SizedBox(height: 2),
+            SizedBox(
+              height: 24,
+              child: TextField(
+                controller: _filter,
+                onChanged: (_) => setState(() {}),
+                onSubmitted: (v) {
+                  w.filter = v.trim();
+                  widget.store.applyWidgetChange();
+                },
+                style: const TextStyle(fontSize: 10),
+                decoration: const InputDecoration(
+                  hintText: '过滤主题 / 内容',
+                  hintStyle: TextStyle(fontSize: 10),
+                  isDense: true,
+                  contentPadding:
+                      EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+                  prefixIcon: Icon(Icons.search, size: 12),
+                  prefixIconConstraints:
+                      BoxConstraints(minWidth: 22, minHeight: 20),
+                  border: OutlineInputBorder(),
+                ),
+              ),
             ),
-          ]),
+          ],
           const SizedBox(height: 3),
           Expanded(
             child: Container(
@@ -2348,7 +2463,8 @@ class _ConsoleBodyState extends State<_ConsoleBody> {
                   onPressed: widget.store.editing
                       ? null
                       : () => widget.store.publish(
-                          _topic.text.trim(), _payload.text),
+                          _topic.text.trim(), _payload.text,
+                          op: '调试台发送'),
                   child: const Text('发送'),
                 ),
               ),

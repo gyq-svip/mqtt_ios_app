@@ -3,7 +3,7 @@ import 'package:provider/provider.dart';
 import '../app_store.dart';
 import '../version.dart';
 import 'panel_screen.dart';
-import 'debug_screen.dart';
+import 'manage_screen.dart';
 import 'settings_screen.dart';
 
 class HomeScreen extends StatefulWidget {
@@ -171,7 +171,7 @@ class _HomeScreenState extends State<HomeScreen> {
         index: _tab,
         children: const [
           PanelScreen(),
-          DebugScreen(),
+          ManageScreen(),
           SettingsScreen(),
         ],
       ),
@@ -184,9 +184,9 @@ class _HomeScreenState extends State<HomeScreen> {
               selectedIcon: Icon(Icons.dashboard),
               label: '面板'),
           NavigationDestination(
-              icon: Icon(Icons.terminal_outlined),
-              selectedIcon: Icon(Icons.terminal),
-              label: '调试'),
+              icon: Icon(Icons.tune_outlined),
+              selectedIcon: Icon(Icons.tune),
+              label: '管理'),
           NavigationDestination(
               icon: Icon(Icons.settings_outlined),
               selectedIcon: Icon(Icons.settings),

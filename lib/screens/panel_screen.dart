@@ -59,29 +59,53 @@ class _PanelScreenState extends State<PanelScreen> {
     if (store.pages.isEmpty) return const SizedBox.shrink();
     final page = store.page;
     final editing = store.editing;
+    Widget body = Column(
+      children: [
+        _pageBar(context, store),
+        if (editing && page.layout == PanelLayout.free) _editHint(context),
+        Expanded(
+          child: Padding(
+            // 编辑时底部悬浮控件库占 92px，给内容留出来，别把最后一排挡住
+            padding: EdgeInsets.only(bottom: editing ? 92 : 0),
+            child: page.layout == PanelLayout.grid
+                ? _gridView(context, store, page)
+                : _freeView(context, store, page),
+          ),
+        ),
+      ],
+    );
+    // 非编辑模式下左右滑动切换页面（滑杆/摇杆自己会吃掉横向手势，不冲突）
+    if (!editing && store.swipePages && store.pages.length > 1) {
+      body = GestureDetector(
+        behavior: HitTestBehavior.deferToChild,
+        onHorizontalDragEnd: (d) {
+          final v = d.primaryVelocity ?? 0;
+          if (v.abs() < 220) return;
+          _swipePage(store, v < 0 ? 1 : -1);
+        },
+        child: body,
+      );
+    }
     return Scaffold(
       body: Stack(
         children: [
-          Column(
-            children: [
-              _pageBar(context, store),
-              if (editing && page.layout == PanelLayout.free) _editHint(context),
-              Expanded(
-                child: Padding(
-                  // 编辑时底部悬浮控件库占 92px，给内容留出来，别把最后一排挡住
-                  padding: EdgeInsets.only(bottom: editing ? 92 : 0),
-                  child: page.layout == PanelLayout.grid
-                      ? _gridView(context, store, page)
-                      : _freeView(context, store, page),
-                ),
-              ),
-            ],
-          ),
+          body,
           if (editing)
             Positioned(left: 0, right: 0, bottom: 0, child: _dock(context, store)),
         ],
       ),
     );
+  }
+
+  /// 按显示顺序切上/下一页（跳过分类分组的影响）
+  void _swipePage(AppStore store, int dir) {
+    final order = displayedOrder(store.pages);
+    final pos = order.indexOf(store.currentPage);
+    if (pos < 0) return;
+    final next = pos + dir;
+    if (next < 0 || next >= order.length) return;
+    store.haptic();
+    store.switchPage(order[next]);
   }
 
   // ---------------- 底部悬浮控件库（只在编辑模式出现） ----------------
@@ -227,6 +251,50 @@ class _PanelScreenState extends State<PanelScreen> {
     final cs = Theme.of(context).colorScheme;
     final page = store.page;
     final freeMode = page.layout == PanelLayout.free;
+    final order = displayedOrder(store.pages);
+
+    // 按分类分组：未分类排最前，其余按出现顺序，每组前面一个小标签
+    final items = <Widget>[];
+    String prevCat = '\u0000';
+    for (final i in order) {
+      final cat = store.pages[i].cat.trim();
+      if (cat != prevCat) {
+        if (cat.isNotEmpty) {
+          items.add(Padding(
+            padding: const EdgeInsets.only(left: 2),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 3),
+              decoration: BoxDecoration(
+                color: cs.primary.withOpacity(0.12),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                Icon(Icons.folder_open, size: 10, color: cs.primary),
+                const SizedBox(width: 3),
+                Text(cat,
+                    style: TextStyle(
+                        fontSize: 9.5,
+                        fontWeight: FontWeight.w600,
+                        color: cs.primary)),
+              ]),
+            ),
+          ));
+        }
+        prevCat = cat;
+      }
+      final sel = i == store.currentPage;
+      items.add(GestureDetector(
+        onLongPress: () => _pageMenu(context, store, i),
+        child: ChoiceChip(
+          label: Text(store.pages[i].name,
+              style: const TextStyle(fontSize: 12)),
+          selected: sel,
+          visualDensity: VisualDensity.compact,
+          onSelected: (_) => store.switchPage(i),
+        ),
+      ));
+    }
+
     return Container(
       height: 44,
       padding: const EdgeInsets.only(left: 10),
@@ -235,21 +303,9 @@ class _PanelScreenState extends State<PanelScreen> {
           Expanded(
             child: ListView.separated(
               scrollDirection: Axis.horizontal,
-              itemCount: store.pages.length,
+              itemCount: items.length,
               separatorBuilder: (_, __) => const SizedBox(width: 6),
-              itemBuilder: (_, i) {
-                final sel = i == store.currentPage;
-                return GestureDetector(
-                  onLongPress: () => _pageMenu(context, store, i),
-                  child: ChoiceChip(
-                    label: Text(store.pages[i].name,
-                        style: const TextStyle(fontSize: 12)),
-                    selected: sel,
-                    visualDensity: VisualDensity.compact,
-                    onSelected: (_) => store.switchPage(i),
-                  ),
-                );
-              },
+              itemBuilder: (_, i) => Center(child: items[i]),
             ),
           ),
           IconButton(
@@ -289,6 +345,7 @@ class _PanelScreenState extends State<PanelScreen> {
 
   Future<void> _addPage(BuildContext context, AppStore store) async {
     final name = TextEditingController(text: '新页面');
+    final catCtl = TextEditingController();
     var layout = PanelLayout.free;
     final ok = await showDialog<bool>(
       context: context,
@@ -301,7 +358,15 @@ class _PanelScreenState extends State<PanelScreen> {
               TextField(
                 controller: name,
                 decoration: const InputDecoration(
-                    labelText: '页面名称（如：红外遥控器）', isDense: true),
+                    labelText: '页面名称（如：客厅 / 红外遥控器）', isDense: true),
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: catCtl,
+                decoration: const InputDecoration(
+                    labelText: '分类 / 房间（可留空）',
+                    hintText: '客厅 / 灯类 / 传感器',
+                    isDense: true),
               ),
               const SizedBox(height: 14),
               const Align(
@@ -345,13 +410,18 @@ class _PanelScreenState extends State<PanelScreen> {
     );
     if (ok == true) {
       store.addPage(name.text.trim().isEmpty ? '新页面' : name.text.trim(), layout);
+      if (catCtl.text.trim().isNotEmpty) {
+        store.setPageCat(store.pages.length - 1, catCtl.text);
+      }
     }
     name.dispose();
+    catCtl.dispose();
   }
 
   Future<void> _pageMenu(BuildContext context, AppStore store, int i) async {
     final page = store.pages[i];
     final rename = TextEditingController(text: page.name);
+    final catCtl = TextEditingController(text: page.cat);
     final height =
         TextEditingController(text: page.canvasHeight.toStringAsFixed(0));
     await showModalBottomSheet(
@@ -377,6 +447,36 @@ class _PanelScreenState extends State<PanelScreen> {
                     const InputDecoration(labelText: '页面名称', isDense: true),
                 onSubmitted: (v) => store.renamePage(i, v),
               ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: catCtl,
+                decoration: const InputDecoration(
+                    labelText: '分类 / 房间（留空 = 未分类）',
+                    hintText: '客厅 / 卧室 / 灯类 / 传感器',
+                    isDense: true),
+                onChanged: (v) => store.setPageCat(i, v),
+              ),
+              if (store.pageCats().isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Wrap(
+                    spacing: 6,
+                    runSpacing: 4,
+                    children: store
+                        .pageCats()
+                        .map((c) => ActionChip(
+                              label: Text(c,
+                                  style: const TextStyle(fontSize: 10)),
+                              visualDensity: VisualDensity.compact,
+                              onPressed: () {
+                                catCtl.text = c;
+                                store.setPageCat(i, c);
+                                setS(() {});
+                              },
+                            ))
+                        .toList(),
+                  ),
+                ),
               const SizedBox(height: 12),
               const Text('布局方式', style: TextStyle(fontSize: 12)),
               const SizedBox(height: 6),
@@ -474,6 +574,7 @@ class _PanelScreenState extends State<PanelScreen> {
                 FilledButton(
                   onPressed: () {
                     store.renamePage(i, rename.text.trim());
+                    store.setPageCat(i, catCtl.text);
                     if (page.layout == PanelLayout.free) {
                       final d = double.tryParse(height.text);
                       if (d == null) {
@@ -493,6 +594,7 @@ class _PanelScreenState extends State<PanelScreen> {
       ),
     );
     rename.dispose();
+    catCtl.dispose();
     height.dispose();
   }
 
@@ -526,6 +628,7 @@ class _PanelScreenState extends State<PanelScreen> {
                             w.type == PanelWidgetType.joystick ||
                             w.type == PanelWidgetType.camera ||
                             w.type == PanelWidgetType.console ||
+                            w.type == PanelWidgetType.remote ||
                             w.type == PanelWidgetType.gauge;
                         final height =
                             tall ? w.gridHeight() + 60 : w.gridHeight();
@@ -1022,6 +1125,27 @@ class _PanelScreenState extends State<PanelScreen> {
     );
     if (ok == true) store.removeWidget(w);
   }
+}
+
+/// 标签栏 / 左右滑动的显示顺序：未分类在前，其后按分类首次出现的顺序分组
+List<int> displayedOrder(List<PanelPage> pages) {
+  final keys = <String>[];
+  for (final p in pages) {
+    final c = p.cat.trim();
+    if (!keys.contains(c)) keys.add(c);
+  }
+  final empty = <String>[];
+  final others = <String>[];
+  for (final k in keys) {
+    (k.isEmpty ? empty : others).add(k);
+  }
+  final out = <int>[];
+  for (final k in [...empty, ...others]) {
+    for (int i = 0; i < pages.length; i++) {
+      if (pages[i].cat.trim() == k) out.add(i);
+    }
+  }
+  return out;
 }
 
 class _GridPainter extends CustomPainter {
