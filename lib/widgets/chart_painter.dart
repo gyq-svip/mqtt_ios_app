@@ -1,5 +1,8 @@
 // 多序列折线图（纯 CustomPainter 自绘，无第三方图表库）
-// 带 Y 轴刻度数值（两条量纲不同的线时左右各一根轴）+ 底部时间刻度
+// 每条线都可以有自己的一根 Y 轴，全部排在左侧、颜色与曲线一致；
+// 底部还有起点/中点/终点时间。最多同时画 4 根 Y 轴（再多就看图例颜色）。
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import '../models.dart';
 
@@ -9,22 +12,17 @@ class ChartLine {
   final Color color;
   final double minV;
   final double maxV;
-  const ChartLine(this.label, this.points, this.color, this.minV, this.maxV);
-}
-
-/// 一根 Y 轴（左或右）：范围 + 颜色 + 单位
-class ChartAxisSpec {
-  final Color color;
-  final double lo;
-  final double hi;
-  final int decimals;
   final String unit;
-  const ChartAxisSpec({
-    required this.color,
-    required this.lo,
-    required this.hi,
-    required this.decimals,
+  final int decimals;
+
+  const ChartLine(
+    this.label,
+    this.points,
+    this.color,
+    this.minV,
+    this.maxV, {
     this.unit = '',
+    this.decimals = 1,
   });
 }
 
@@ -46,8 +44,6 @@ String _hhmm(int ts) {
 
 class ChartPainter extends CustomPainter {
   final List<ChartLine> lines;
-  final ChartAxisSpec? left; // 左轴（第一条线）
-  final ChartAxisSpec? right; // 右轴（第二条线，量纲不同时才有）
   final bool dark;
   final bool showAxis; // 是否画刻度数值
   final int startTs;
@@ -56,8 +52,6 @@ class ChartPainter extends CustomPainter {
   const ChartPainter({
     required this.lines,
     required this.dark,
-    this.left,
-    this.right,
     this.showAxis = true,
     this.startTs = 0,
     this.endTs = 0,
@@ -65,25 +59,71 @@ class ChartPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    final gridColor = dark
-        ? Colors.white.withOpacity(0.08)
-        : Colors.black.withOpacity(0.08);
+    final gridColor =
+        dark ? Colors.white.withOpacity(0.08) : Colors.black.withOpacity(0.08);
     final labelColor = dark ? Colors.white : Colors.black;
     final gridPaint = Paint()
       ..color = gridColor
       ..strokeWidth = 1;
 
-    // 留出左右刻度数字的位置
-    final leftPad = showAxis ? 40.0 : 6.0;
-    final rightPad = (showAxis && right != null) ? 40.0 : (showAxis ? 10.0 : 6.0);
-    const top = 10.0;
+    // ---- 左侧刻度列：每条线一列，颜色跟着线走 ----
+    var axisCount = showAxis ? math.min(lines.length, 4) : 0;
+    var perCol = 30.0;
+    if (size.width < 260) perCol = 26;
+    // 列太宽会把绘图区挤没，动态收窄
+    while (axisCount > 1 && size.width - 8 - perCol * axisCount < 80) {
+      perCol -= 2;
+      if (perCol <= 20) {
+        axisCount = 1;
+        break;
+      }
+    }
+    final leftPad = showAxis ? 4 + perCol * axisCount : 6.0;
+    final rightPad = showAxis ? 10.0 : 6.0;
+    const top = 12.0;
     final bottom = size.height - (showAxis ? 16.0 : 6.0);
     final l = leftPad;
     final r = size.width - rightPad;
     final w = r - l;
     final h = bottom - top;
+
+    // ---- Y 轴刻度：每列 3 个值（上/中/下），颜色 = 对应曲线颜色 ----
+    if (showAxis && w > 20 && h > 10) {
+      for (int j = 0; j < axisCount && j < lines.length; j++) {
+        final ln = lines[j];
+        final colRight = 4 + perCol * (j + 1) - 3;
+        var lo = ln.minV;
+        var hi = ln.maxV;
+        if (hi - lo < 0.0001) hi = lo + 1;
+        for (int i = 0; i <= 2; i++) {
+          final y = top + h * i / 2;
+          final v = hi - (hi - lo) * i / 2;
+          _drawText(
+            canvas,
+            fmtAxisNum(v, ln.decimals),
+            Offset(colRight, y),
+            8,
+            ln.color.withOpacity(0.9),
+            alignRight: true,
+            alignCenterY: true,
+          );
+          // 小色条，进一步表明这个刻度属于哪条线
+          canvas.drawRect(
+            Rect.fromLTWH(colRight + 3, y - 0.6, 4, 1.2),
+            Paint()..color = ln.color.withOpacity(0.8),
+          );
+        }
+        if (ln.unit.isNotEmpty && h > 60) {
+          _drawText(canvas, ln.unit, Offset(colRight, top - 10), 7,
+              ln.color.withOpacity(0.65),
+              alignRight: true);
+        }
+      }
+    }
+
     if (w <= 4 || h <= 4) return;
 
+    // ---- 网格 ----
     for (int i = 0; i <= 4; i++) {
       final y = top + h * i / 4;
       canvas.drawLine(Offset(l, y), Offset(r, y), gridPaint);
@@ -91,46 +131,6 @@ class ChartPainter extends CustomPainter {
     for (int i = 0; i <= 4; i++) {
       final x = l + w * i / 4;
       canvas.drawLine(Offset(x, top), Offset(x, bottom), gridPaint);
-    }
-
-    // ---- Y 轴刻度数值 ----
-    if (showAxis && left != null) {
-      for (int i = 0; i <= 4; i++) {
-        final y = top + h * i / 4;
-        final v = left!.hi - (left!.hi - left!.lo) * i / 4;
-        _drawText(
-          canvas,
-          fmtAxisNum(v, left!.decimals),
-          Offset(l - 4, y),
-          8.5,
-          left!.color.withOpacity(0.85),
-          alignRight: true,
-          alignCenterY: true,
-        );
-      }
-      if (left!.unit.isNotEmpty) {
-        _drawText(canvas, left!.unit, Offset(l - 4, top - 8), 7.5,
-            left!.color.withOpacity(0.6),
-            alignRight: true);
-      }
-    }
-    if (showAxis && right != null) {
-      for (int i = 0; i <= 4; i++) {
-        final y = top + h * i / 4;
-        final v = right!.hi - (right!.hi - right!.lo) * i / 4;
-        _drawText(
-          canvas,
-          fmtAxisNum(v, right!.decimals),
-          Offset(r + 4, y),
-          8.5,
-          right!.color.withOpacity(0.85),
-          alignCenterY: true,
-        );
-      }
-      if (right!.unit.isNotEmpty) {
-        _drawText(canvas, right!.unit, Offset(r + 4, top - 8), 7.5,
-            right!.color.withOpacity(0.6));
-      }
     }
 
     final hasData = lines.any((e) => e.points.isNotEmpty);
@@ -144,7 +144,7 @@ class ChartPainter extends CustomPainter {
         textDirection: TextDirection.ltr,
       )..layout();
       tp.paint(canvas,
-          Offset((size.width - tp.width) / 2, (size.height - tp.height) / 2));
+          Offset(l + (w - tp.width) / 2, (size.height - tp.height) / 2));
       return;
     }
 
@@ -246,10 +246,8 @@ class ChartPainter extends CustomPainter {
     if (oldDelegate.lines.length != lines.length ||
         oldDelegate.dark != dark ||
         oldDelegate.showAxis != showAxis ||
-        oldDelegate.left?.lo != left?.lo ||
-        oldDelegate.left?.hi != left?.hi ||
-        oldDelegate.right?.lo != right?.lo ||
-        oldDelegate.right?.hi != right?.hi) {
+        oldDelegate.startTs != startTs ||
+        oldDelegate.endTs != endTs) {
       return true;
     }
     for (int i = 0; i < lines.length; i++) {

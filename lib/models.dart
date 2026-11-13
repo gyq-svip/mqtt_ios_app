@@ -211,6 +211,9 @@ enum PanelWidgetType {
   joystick, // 摇杆（双轴）
   dpad, // 方向键（上下左右 + 中键，遥控车用）
   text, // 文本 / 状态
+  gauge, // 指针式仪表盘（车速表）
+  camera, // 摄像头画面（MJPEG 流）
+  console, // 调试台（日志 + 手动发布）
 }
 
 String widgetTypeName(PanelWidgetType t) {
@@ -237,6 +240,12 @@ String widgetTypeName(PanelWidgetType t) {
       return '方向键';
     case PanelWidgetType.text:
       return '文本/状态';
+    case PanelWidgetType.gauge:
+      return '仪表盘';
+    case PanelWidgetType.camera:
+      return '摄像头';
+    case PanelWidgetType.console:
+      return '调试台';
   }
 }
 
@@ -353,6 +362,16 @@ class PanelWidget {
   double titleSize; // 标题字号，0 = 自动（按卡片尺寸给默认值）
   bool axisLabels; // 曲线是否显示 Y 轴刻度数值
 
+  // 双态外观：按钮按下/松开、开关开/关
+  int colorOn; // 0 = 默认（开关=红，按钮=主题色）
+  int colorOff; // 0 = 默认（开关=灰，按钮=主题色）
+  String textOn; // 按钮按下时的文字（空=用标题）
+  String textOff; // 按钮松开时的文字（空=用标题）
+  int buttonMode; // 0=点按发送 1=按住发送（松手发 payloadOff）
+
+  String url; // 摄像头 MJPEG 流地址
+  double warnAt; // 仪表红区起点，0=自动（80% 量程）
+
   // 摇杆
   bool joySendContinuous; // 拖动持续发送，否则松手才发
   int joyIntervalMs; // 持续发送节流
@@ -397,6 +416,13 @@ class PanelWidget {
     this.align = 1,
     this.titleSize = 0,
     this.axisLabels = true,
+    this.colorOn = 0,
+    this.colorOff = 0,
+    this.textOn = '',
+    this.textOff = '',
+    this.buttonMode = 0,
+    this.url = '',
+    this.warnAt = 0,
     this.joySendContinuous = true,
     this.joyIntervalMs = 120,
     this.joyReturnCenter = true,
@@ -443,6 +469,13 @@ class PanelWidget {
         'align': align,
         'titleSize': titleSize,
         'axisLabels': axisLabels,
+        'colorOn': colorOn,
+        'colorOff': colorOff,
+        'textOn': textOn,
+        'textOff': textOff,
+        'buttonMode': buttonMode,
+        'url': url,
+        'warnAt': warnAt,
         'joySendContinuous': joySendContinuous,
         'joyIntervalMs': joyIntervalMs,
         'joyReturnCenter': joyReturnCenter,
@@ -494,6 +527,13 @@ class PanelWidget {
         align: j['align'] ?? 1,
         titleSize: (j['titleSize'] as num?)?.toDouble() ?? 0,
         axisLabels: j['axisLabels'] ?? true,
+        colorOn: j['colorOn'] ?? 0,
+        colorOff: j['colorOff'] ?? 0,
+        textOn: j['textOn'] ?? '',
+        textOff: j['textOff'] ?? '',
+        buttonMode: j['buttonMode'] ?? 0,
+        url: j['url'] ?? '',
+        warnAt: (j['warnAt'] as num?)?.toDouble() ?? 0,
         joySendContinuous: j['joySendContinuous'] ?? true,
         joyIntervalMs: j['joyIntervalMs'] ?? 120,
         joyReturnCenter: j['joyReturnCenter'] ?? true,
@@ -675,4 +715,54 @@ double? parseDouble(String raw, String jsonPath) {
     }
   }
   return (text: fallback, color: 0);
+}
+
+// ---------------- 文本模板（多数据拼接） ----------------
+
+/// 模板里可以写：
+///   {v}               本控件订阅主题的值
+///   {v.2}             本控件订阅值，保留 2 位小数
+///   {sensors/a/temp}  任意主题的原始内容
+///   {home/data:temp}  任意主题 + JSON 取值路径（等价于填 JSON 路径）
+/// 未收到数据的占位会渲染成 --，不会报错。
+String renderTemplate(String tpl, Map<String, String> latest,
+    {String self = ''}) {
+  if (!tpl.contains('{')) return tpl;
+  return tpl.replaceAllMapped(RegExp(r'\{([^{}]*)\}'), (m) {
+    final key = (m.group(1) ?? '').trim();
+    if (key.isEmpty) return '';
+    if (key == 'v') return self;
+    if (key.startsWith('v.')) {
+      final d = int.tryParse(key.substring(2));
+      final n = double.tryParse(self.trim());
+      if (d != null && n != null && d >= 0 && d <= 6) {
+        return n.toStringAsFixed(d);
+      }
+      return self;
+    }
+    var topic = key;
+    var path = '';
+    final ix = key.indexOf(':');
+    if (ix > 0) {
+      topic = key.substring(0, ix).trim();
+      path = key.substring(ix + 1).trim();
+    }
+    final raw = latest[topic];
+    if (raw == null || raw.isEmpty) return '--';
+    return extractValue(raw, path);
+  });
+}
+
+/// 从模板里抽出所有被引用的主题，用于自动订阅
+Set<String> templateTopics(String tpl) {
+  final out = <String>{};
+  for (final m in RegExp(r'\{([^{}]*)\}').allMatches(tpl)) {
+    final key = (m.group(1) ?? '').trim();
+    if (key.isEmpty || key == 'v' || key.startsWith('v.')) continue;
+    var topic = key;
+    final ix = key.indexOf(':');
+    if (ix > 0) topic = key.substring(0, ix).trim();
+    if (topic.isNotEmpty) out.add(topic);
+  }
+  return out;
 }

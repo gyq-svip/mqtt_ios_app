@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../app_store.dart';
 import '../models.dart';
+import '../widget_library.dart';
 import '../widgets/panel_card.dart';
 
 const List<Color> kPalette = [
@@ -42,6 +43,7 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
     'payloadOff', 'jsonPath', 'valueOn', 'unit', 'filter',
     'min', 'max', 'decimals', 'maxPoints', 'fontSize', 'titleSize',
     'w', 'h', 'joyIntervalMs', 'joyTopicX', 'joyTopicY',
+    'textOn', 'textOff', 'url', 'warnAt',
     'dp0', 'dp1', 'dp2', 'dp3', 'dp4',
   ];
   late bool _free;
@@ -60,6 +62,14 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
                 type: widget.initialType ?? PanelWidgetType.button,
                 span: widget.initialSpan ?? 1));
     _free = widget.freeMode;
+    final vals = _buildVals();
+    for (final f in _fields) {
+      _c[f] = TextEditingController(text: vals[f] ?? '');
+    }
+  }
+
+  /// 把当前控件参数摊成输入框文本（初始化 / 一键示例后刷新都用它）
+  Map<String, String> _buildVals() {
     final vals = <String, String>{
       'title': w.title,
       'text': w.text,
@@ -83,6 +93,10 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
       'joyTopicX': w.joyTopicX,
       'joyTopicY': w.joyTopicY,
       'titleSize': w.titleSize > 0 ? w.titleSize.toStringAsFixed(0) : '',
+      'textOn': w.textOn,
+      'textOff': w.textOff,
+      'url': w.url,
+      'warnAt': w.warnAt > 0 ? w.warnAt.toStringAsFixed(0) : '',
     };
     // 方向键：5 个键的内容拆开编辑
     final rawParts = w.payload.split('|');
@@ -92,9 +106,27 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
           ? keys[i]
           : (i < rawParts.length ? rawParts[i] : '');
     }
-    for (final f in _fields) {
-      _c[f] = TextEditingController(text: vals[f] ?? '');
+    return vals;
+  }
+
+  /// 一键填回该类型的示例参数（保留位置、尺寸、主题色）
+  void _applySample() {
+    final s = sampleWidget(w.type, w.id);
+    s.x = w.x;
+    s.y = w.y;
+    s.w = w.w;
+    s.h = w.h;
+    s.titleSize = w.titleSize;
+    if (w.color != 0) s.color = w.color;
+    setState(() => w = s);
+    final vals = _buildVals();
+    for (final k in _fields) {
+      _c[k]!.text = vals[k] ?? '';
     }
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      duration: const Duration(milliseconds: 1200),
+      content: Text('已填入「${widgetTypeName(w.type)}」的示例参数，可直接改'),
+    ));
   }
 
   @override
@@ -128,6 +160,10 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
     w.joyTopicX = ctl('joyTopicX').text.trim();
     w.joyTopicY = ctl('joyTopicY').text.trim();
     w.titleSize = double.tryParse(ctl('titleSize').text) ?? 0;
+    w.textOn = ctl('textOn').text;
+    w.textOff = ctl('textOff').text;
+    w.url = ctl('url').text.trim();
+    w.warnAt = double.tryParse(ctl('warnAt').text) ?? 0;
     if (w.type == PanelWidgetType.dpad) {
       w.payload = [
         for (int i = 0; i < 5; i++) ctl('dp$i').text.trim(),
@@ -177,6 +213,7 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
     final t = w.type;
     final isGroup = t == PanelWidgetType.group;
     final subscribes = t == PanelWidgetType.switcher ||
@@ -184,7 +221,9 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
         t == PanelWidgetType.chart ||
         t == PanelWidgetType.indicator ||
         t == PanelWidgetType.log ||
-        t == PanelWidgetType.text;
+        t == PanelWidgetType.text ||
+        t == PanelWidgetType.gauge ||
+        t == PanelWidgetType.console;
     final publishes = t == PanelWidgetType.switcher ||
         t == PanelWidgetType.button ||
         t == PanelWidgetType.slider ||
@@ -194,17 +233,29 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
         t == PanelWidgetType.value ||
         t == PanelWidgetType.chart ||
         t == PanelWidgetType.indicator ||
-        t == PanelWidgetType.text;
+        t == PanelWidgetType.text ||
+        t == PanelWidgetType.gauge;
     final isChart = t == PanelWidgetType.chart;
     final isSlider = t == PanelWidgetType.slider;
     final isJoy = t == PanelWidgetType.joystick;
     final isDpad = t == PanelWidgetType.dpad;
     final isText = t == PanelWidgetType.text;
+    final isGauge = t == PanelWidgetType.gauge;
+    final isCamera = t == PanelWidgetType.camera;
+    final isConsole = t == PanelWidgetType.console;
+    final isSwitch = t == PanelWidgetType.switcher;
+    final isButton = t == PanelWidgetType.button;
 
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.existing == null ? '添加控件' : '编辑控件'),
-        actions: [TextButton(onPressed: _save, child: const Text('保存'))],
+        actions: [
+          TextButton(
+            onPressed: _applySample,
+            child: const Text('填示例', style: TextStyle(fontSize: 12)),
+          ),
+          TextButton(onPressed: _save, child: const Text('保存')),
+        ],
       ),
       body: ListView(
         padding: const EdgeInsets.all(14),
@@ -221,6 +272,46 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
           ),
           const SizedBox(height: 9),
           _tf('title', '标题', hint: '例如：客厅灯 / 温度'),
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.only(bottom: 4),
+            padding: const EdgeInsets.all(9),
+            decoration: BoxDecoration(
+              color: cs.primary.withOpacity(0.07),
+              borderRadius: BorderRadius.circular(9),
+              border: Border.all(color: cs.primary.withOpacity(0.18)),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Icon(Icons.tips_and_updates_outlined,
+                    size: 14, color: cs.primary),
+                const SizedBox(width: 6),
+                Expanded(
+                  child: Text(widgetHint(w.type),
+                      style: TextStyle(
+                          fontSize: 10.5,
+                          height: 1.45,
+                          color: cs.onSurface.withOpacity(0.78))),
+                ),
+              ],
+            ),
+          ),
+
+          // ---------------- 摄像头 ----------------
+          if (isCamera) ...[
+            _section('摄像头'),
+            _tf('url', 'MJPEG 流地址',
+                hint: 'http://192.168.71.50/stream 或 http://IP:81/stream'),
+            Text(
+              'ESP32-CAM 常见地址：http://IP/stream（最新例程）或 http://IP:81/stream（老版）。\n'
+              'RTSP 不支持；浏览器里能直接看到画面的地址就能填。',
+              style: TextStyle(
+                  fontSize: 10,
+                  height: 1.5,
+                  color: cs.onSurface.withOpacity(0.55)),
+            ),
+          ],
 
           // ---------------- 大小 ----------------
           _section('大小'),
@@ -477,11 +568,12 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
           // ---------------- 订阅 ----------------
           if (subscribes && !isGroup) ...[
             _section('订阅（接收数据）'),
-            _tf('topic', '订阅主题', hint: 'sensors/dht22/temperature'),
+            _tf('topic', isText ? '主订阅主题（对应 {v}，可空）' : '订阅主题',
+                hint: 'sensors/dht22/temperature'),
             if (usesJson && !isChart)
               _tf('jsonPath', 'JSON 取值路径',
                   hint: '留空=原始值；JSON 时填 a 或 data.temp'),
-            if (t == PanelWidgetType.log)
+            if (t == PanelWidgetType.log || isConsole)
               _tf('filter', '日志过滤', hint: '主题或内容关键字，留空全部'),
           ],
 
@@ -491,7 +583,7 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
             SwitchListTile(
               title: const Text('显示 Y 轴刻度数值',
                   style: TextStyle(fontSize: 12)),
-              subtitle: const Text('左侧显示第一条线的刻度，右侧显示第二条线的刻度',
+              subtitle: const Text('每条线一根刻度，全部排在左侧、颜色与曲线一致（最多 4 条）',
                   style: TextStyle(fontSize: 10)),
               value: w.axisLabels,
               dense: true,
@@ -501,7 +593,7 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
             SwitchListTile(
               title: const Text('多条线共用 Y 轴',
                   style: TextStyle(fontSize: 12)),
-              subtitle: const Text('关闭时每条线按自己范围自动缩放',
+              subtitle: const Text('关闭时每条线按自己范围缩放、各自一根刻度',
                   style: TextStyle(fontSize: 10)),
               value: w.sharedAxis,
               dense: true,
@@ -533,8 +625,20 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
           // ---------------- 文本 / 状态 ----------------
           if (isText) ...[
             _section('文本 / 状态显示'),
-            _tf('text', '显示模板（{v} 替换为收到的值）',
-                hint: '例如：温度 {v}°C；不填则直接显示值'),
+            _tf('text', '显示模板（可以拼多个主题的值）',
+                hint: '温度 {demo/sensor/temp}°C · 湿度 {demo/sensor/humi}%',
+                maxLines: 3),
+            Text(
+              '占位写法：\n'
+              '{v} 本控件订阅的值　{v.2} 保留两位小数\n'
+              '{主题} 任意主题的原始内容　{主题:JSON路径} 按路径取值\n'
+              '例：客厅 {home/temp}°C ／ {home/data:hum}% ／ 状态 {v}',
+              style: TextStyle(
+                  fontSize: 10,
+                  height: 1.55,
+                  color: cs.onSurface.withOpacity(0.55)),
+            ),
+            const SizedBox(height: 8),
             _tf('fontSize', '字号', type: TextInputType.number),
             Row(children: [
               const Text('对齐', style: TextStyle(fontSize: 11)),
@@ -578,13 +682,53 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
           if (publishes) ...[
             _section('发布（发送命令）'),
             _tf('pubTopic', '发布主题', hint: 'cmd/relay1'),
-            if (t == PanelWidgetType.switcher) ...[
+            if (isSwitch) ...[
               _tf('payloadOn', '开启时发送', hint: 'JDQaon'),
               _tf('payloadOff', '关闭时发送', hint: 'JDQaoff'),
               _tf('valueOn', '判定"开"的值', hint: '1 / true / on'),
+              _tf('textOn', '开启时状态文字（默认 已开启）'),
+              _tf('textOff', '关闭时状态文字（默认 已关闭）'),
+              _colorRow('开启颜色（默认红）', w.colorOn,
+                  (v) => setState(() => w.colorOn = v)),
+              _colorRow('关闭颜色（默认灰）', w.colorOff,
+                  (v) => setState(() => w.colorOff = v)),
             ],
-            if (t == PanelWidgetType.button)
-              _tf('payload', '发送内容', hint: 'JDQallon'),
+            if (isButton) ...[
+              _tf('payload', '发送内容', hint: 'JDQallon / TOGGLE / BEEP'),
+              Row(children: [
+                const Text('按键模式', style: TextStyle(fontSize: 11)),
+                const SizedBox(width: 10),
+                ChoiceChip(
+                  label: const Text('点按发送', style: TextStyle(fontSize: 10)),
+                  visualDensity: VisualDensity.compact,
+                  selected: w.buttonMode == 0,
+                  onSelected: (_) => setState(() => w.buttonMode = 0),
+                ),
+                const SizedBox(width: 6),
+                ChoiceChip(
+                  label: const Text('按住发送', style: TextStyle(fontSize: 10)),
+                  visualDensity: VisualDensity.compact,
+                  selected: w.buttonMode == 1,
+                  onSelected: (_) => setState(() => w.buttonMode = 1),
+                ),
+              ]),
+              const SizedBox(height: 6),
+              if (w.buttonMode == 1)
+                _tf('payloadOff', '松开发送（可空，如 STOP）', hint: 'STOP'),
+              _tf('textOff', '常态文字（空 = 用标题）', hint: '关灯'),
+              _tf('textOn', '按下时文字（空 = 同上）', hint: '松手关灯…'),
+              // 状态来源：填了主题就把收到的值显示在按钮里，一眼看出当前状态
+              _tf('topic', '状态主题（可选，显示当前状态）',
+                  hint: 'demo/light/state'),
+              _colorRow('常态颜色（默认主题色）', w.colorOff,
+                  (v) => setState(() => w.colorOff = v)),
+              _colorRow('按下颜色（默认主题色）', w.colorOn,
+                  (v) => setState(() => w.colorOn = v)),
+              Text('例：常态绿 + 按下红 → 常态颜色选绿、按下颜色选红，一眼看出是否在按。',
+                  style: TextStyle(
+                      fontSize: 10,
+                      color: cs.onSurface.withOpacity(0.55))),
+            ],
             if (isSlider) ...[
               _tf('payload', '内容模板（{v} 替换为数值）', hint: 'SET:{v}'),
               _tf('min', '最小值', type: TextInputType.number),
@@ -657,10 +801,21 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
             ]),
           ],
 
-          if (t == PanelWidgetType.value) ...[
-            _section('显示'),
-            _tf('unit', '单位', hint: '°C / % / V'),
+          if (t == PanelWidgetType.value || isGauge) ...[
+            _section(isGauge ? '仪表盘量程' : '显示'),
+            _tf('unit', '单位', hint: '°C / % / V / km/h'),
             _tf('decimals', '小数位', type: TextInputType.number),
+            if (isGauge) ...[
+              Row(children: [
+                Expanded(
+                    child: _tf('min', '最小', type: TextInputType.number)),
+                const SizedBox(width: 8),
+                Expanded(
+                    child: _tf('max', '最大', type: TextInputType.number)),
+              ]),
+              _tf('warnAt', '红区起点（留空 = 量程最后 20%）',
+                  type: TextInputType.number),
+            ],
           ],
 
           const SizedBox(height: 16),
@@ -670,6 +825,67 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
             label: const Text('保存控件'),
           ),
           const SizedBox(height: 40),
+        ],
+      ),
+    );
+  }
+
+  /// 一行颜色选择（用于按钮常态/按下、开关开/关）
+  Widget _colorRow(String label, int cur, ValueChanged<int> onSet) {
+    final cs = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: const TextStyle(fontSize: 11)),
+          const SizedBox(height: 5),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              GestureDetector(
+                onTap: () => onSet(0),
+                child: Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: cur == 0
+                        ? cs.primary.withOpacity(0.15)
+                        : cs.surface,
+                    borderRadius: BorderRadius.circular(8),
+                    border: Border.all(
+                        color: cur == 0
+                            ? cs.primary
+                            : cs.outline.withOpacity(0.4)),
+                  ),
+                  child: Text('默认',
+                      style: TextStyle(
+                          fontSize: 10,
+                          color: cur == 0 ? cs.primary : cs.onSurface)),
+                ),
+              ),
+              for (final c in kPalette)
+                GestureDetector(
+                  onTap: () => onSet(c.value),
+                  child: Container(
+                    width: 24,
+                    height: 24,
+                    decoration: BoxDecoration(
+                      color: c,
+                      shape: BoxShape.circle,
+                      border: cur == c.value
+                          ? Border.all(color: Colors.white, width: 2.2)
+                          : null,
+                    ),
+                    child: cur == c.value
+                        ? const Icon(Icons.check, size: 13, color: Colors.white)
+                        : null,
+                  ),
+                ),
+            ],
+          ),
         ],
       ),
     );

@@ -2,8 +2,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../app_store.dart';
+import '../bg_service.dart';
 import '../models.dart';
 import '../net_diag.dart';
+import '../net_permission.dart';
 import '../version.dart';
 
 class SettingsScreen extends StatefulWidget {
@@ -24,9 +26,31 @@ class _SettingsScreenState extends State<SettingsScreen> {
   String _probe = '';
   String _scanMsg = '';
   String _publicMsg = '';
+  String _permMsg = '';
+  bool _permOk = false;
   List<ScanHit> _scanHits = [];
   bool _busy = false;
   String _localIps = '';
+
+  /// 主动申请网络权限：先发一次公网请求，再探一次局域网 broker。
+  /// 这两步会触发 iOS 的「本地网络 / 无线局域网」授权弹窗。
+  Future<void> _primeNet(AppStore store) async {
+    setState(() {
+      _busy = true;
+      _permMsg = '正在申请网络权限…如果弹出「允许访问本地网络」，请点允许';
+    });
+    final r = await NetPermission.prime(
+      host: store.config.host,
+      port: store.config.port,
+    );
+    store.markNetworkPrimed();
+    if (!mounted) return;
+    setState(() {
+      _busy = false;
+      _permOk = r.lan;
+      _permMsg = '${r.summary}\n\n${r.log}';
+    });
+  }
 
   @override
   void initState() {
@@ -256,6 +280,22 @@ class _SettingsScreenState extends State<SettingsScreen> {
           label: const Text('保存并应用配置'),
         ),
 
+        // ---- 网络权限 ----
+        _head('网络权限'),
+        Text(
+          'iOS 装完必须先给「本地网络」授权，否则点多少次连接都会失败。'
+          '点下面的按钮，App 会主动发一次网络请求把系统弹窗拉起来。',
+          style: TextStyle(
+              fontSize: 10.5, height: 1.5, color: cs.onSurface.withOpacity(0.55)),
+        ),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          onPressed: _busy ? null : () => _primeNet(store),
+          icon: const Icon(Icons.shield_outlined, size: 17),
+          label: const Text('主动申请网络权限（首次必做）'),
+        ),
+        if (_permMsg.isNotEmpty) _resultBox(_permMsg, ok: _permOk),
+
         // ---- 连接诊断 ----
         _head('连接诊断'),
         Container(
@@ -352,6 +392,88 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         if (_publicMsg.isNotEmpty)
           _resultBox(_publicMsg, ok: _publicMsg.startsWith('✓')),
+
+        // ---- 后台运行 ----
+        _head('后台运行'),
+        SwitchListTile(
+          title: const Text('后台常驻', style: TextStyle(fontSize: 13)),
+          subtitle: Text(
+            BackgroundService.supported
+                ? 'Android：开启前台服务后，锁屏 / 切后台也不会掉线（会有常驻通知，稍微费电）'
+                : 'iOS 不允许长连接常驻后台：锁屏一会会断，回到前台自动重连（这版已支持自动重连）',
+            style: const TextStyle(fontSize: 10, height: 1.45),
+          ),
+          value: store.keepAlive,
+          dense: true,
+          contentPadding: EdgeInsets.zero,
+          onChanged: (v) async {
+            final ok = await BackgroundService.setEnabled(v);
+            store.setKeepAlive(v);
+            if (!context.mounted) return;
+            ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+              content: Text(v
+                  ? (ok || !BackgroundService.supported
+                      ? '已开启后台常驻'
+                      : '开启失败：系统拒绝了前台服务（部分机型需要允许通知）')
+                  : '已关闭后台常驻'),
+            ));
+          },
+        ),
+
+        // ---- 数据清理 ----
+        _head('数据清理'),
+        const Text('日志（最多保留 300 条）', style: TextStyle(fontSize: 11)),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          children: [
+            for (final e in const [
+              ('2 小时前', Duration(hours: 2)),
+              ('24 小时前', Duration(hours: 24)),
+              ('7 天前', Duration(days: 7)),
+            ])
+              ActionChip(
+                label: Text('清除${e.$1}', style: const TextStyle(fontSize: 10)),
+                onPressed: () {
+                  store.clearLogsBefore(e.$2);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('已清除${e.$1}的日志')));
+                },
+              ),
+            ActionChip(
+              label: const Text('全部清空', style: TextStyle(fontSize: 10)),
+              onPressed: () => store.clearLogs(),
+            ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        const Text('曲线历史', style: TextStyle(fontSize: 11)),
+        const SizedBox(height: 6),
+        Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          children: [
+            for (final e in const [
+              ('2 小时前', Duration(hours: 2)),
+              ('24 小时前', Duration(hours: 24)),
+              ('7 天前', Duration(days: 7)),
+            ])
+              ActionChip(
+                label:
+                    Text('清除${e.$1}数据', style: const TextStyle(fontSize: 10)),
+                onPressed: () {
+                  store.clearHistoryBefore(e.$2);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(content: Text('已清除${e.$1}的曲线数据')));
+                },
+              ),
+            ActionChip(
+              label: const Text('全部清空', style: TextStyle(fontSize: 10)),
+              onPressed: () => store.clearHistory(),
+            ),
+          ],
+        ),
 
         // ---- 外观 ----
         _head('外观'),

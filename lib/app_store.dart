@@ -14,6 +14,12 @@ class AppStore extends ChangeNotifier {
   bool editing = false;
   bool darkMode = true;
 
+  /// 后台常驻（Android 前台服务，锁屏/切后台也不掉线）
+  bool keepAlive = false;
+
+  /// 是否已经做过「网络权限预授权」（只自动做一次，之后可在设置里手动再申请）
+  bool networkPrimed = false;
+
   // 旧配置（兼容旧版导入导出）
   List<RelayDevice> relays = [];
   List<MonitorItem> monitors = [];
@@ -218,7 +224,7 @@ class AppStore extends ChangeNotifier {
       id: 'page_remote',
       name: '遥控器',
       layout: PanelLayout.free,
-      canvasHeight: 640,
+      canvasHeight: 566,
       snap: true,
       grid: 8,
       widgets: [
@@ -231,9 +237,25 @@ class AppStore extends ChangeNotifier {
             x: 12,
             y: 8,
             w: 336,
-            h: 40,
+            h: 36,
             fontSize: 14,
             align: 1,
+            color: 0xFF26C6DA),
+        // 指针车速表（订阅车速主题，示例用 demo/car/speed）
+        PanelWidget(
+            id: rid(),
+            type: PanelWidgetType.gauge,
+            title: '车速',
+            topic: 'demo/car/speed',
+            min: 0,
+            max: 120,
+            unit: 'km/h',
+            decimals: 0,
+            x: 12,
+            y: 50,
+            w: 150,
+            h: 152,
+            titleSize: 11,
             color: 0xFF26C6DA),
         // 十字方向键（按住一直走，松手发 STOP）
         PanelWidget(
@@ -243,11 +265,11 @@ class AppStore extends ChangeNotifier {
             pubTopic: 'cmd/car1',
             payload: 'UP|DOWN|LEFT|RIGHT|OK',
             payloadOff: 'STOP',
-            x: 92,
-            y: 56,
-            w: 176,
-            h: 180,
-            titleSize: 12,
+            x: 176,
+            y: 50,
+            w: 168,
+            h: 152,
+            titleSize: 11,
             color: 0xFF26C6DA),
         // 双轴摇杆（走 MQTT 的 x/y 连续量）
         PanelWidget(
@@ -258,9 +280,9 @@ class AppStore extends ChangeNotifier {
             payload: '{"x":{x},"y":{y}}',
             joyIntervalMs: 120,
             x: 12,
-            y: 244,
+            y: 210,
             w: 336,
-            h: 184,
+            h: 176,
             titleSize: 12,
             color: 0xFFAB47BC),
         // 一排小按钮：迷你尺寸，正好演示「按钮能多小」
@@ -271,7 +293,7 @@ class AppStore extends ChangeNotifier {
             pubTopic: 'cmd/car1',
             payload: 'STOP',
             x: 12,
-            y: 436,
+            y: 394,
             w: 104,
             h: 46,
             heightLevel: 0,
@@ -283,7 +305,7 @@ class AppStore extends ChangeNotifier {
             pubTopic: 'cmd/car1',
             payload: 'BEEP',
             x: 124,
-            y: 436,
+            y: 394,
             w: 104,
             h: 46,
             heightLevel: 0,
@@ -295,7 +317,7 @@ class AppStore extends ChangeNotifier {
             pubTopic: 'cmd/car1',
             payload: 'LIGHT',
             x: 236,
-            y: 436,
+            y: 394,
             w: 104,
             h: 46,
             heightLevel: 0,
@@ -310,8 +332,9 @@ class AppStore extends ChangeNotifier {
             min: 0,
             max: 100,
             unit: '%',
+            decimals: 0,
             x: 12,
-            y: 490,
+            y: 448,
             w: 336,
             h: 62,
             titleSize: 12,
@@ -331,6 +354,8 @@ class AppStore extends ChangeNotifier {
     } else {
       config = MqttConfig.fromJson(j['config'] ?? {});
       darkMode = j['darkMode'] ?? true;
+      keepAlive = j['keepAlive'] ?? false;
+      networkPrimed = j['networkPrimed'] ?? false;
       pages = (j['pages'] as List? ?? [])
           .map((e) => PanelPage.fromJson(e))
           .toList();
@@ -371,6 +396,11 @@ class AppStore extends ChangeNotifier {
         migrated = true;
       }
       if (schema < 4) {
+        if (_refreshRemoteDemo(pages)) migrated = true;
+      }
+      // v5：遥控器示例页加入指针车速表；曲线/文本/按钮等控件新增字段都是可选，
+      //     老配置读进来会自动补默认值，不需要额外转换。
+      if (schema < 5) {
         if (_refreshRemoteDemo(pages)) migrated = true;
       }
       if (migrated) save(); // 立刻写入新 schema，下次启动不再重复升级
@@ -458,9 +488,11 @@ class AppStore extends ChangeNotifier {
   Future<void> save() async => AppStorage.save(toJson());
 
   Map<String, dynamic> toJson() => {
-        'schema': 4,
+        'schema': 5,
         'config': config.toJson(),
         'darkMode': darkMode,
+        'keepAlive': keepAlive,
+        'networkPrimed': networkPrimed,
         'currentPage': currentPage,
         'pages': pages.map((e) => e.toJson()).toList(),
         'relays': relays.map((e) => e.toJson()).toList(),
@@ -540,7 +572,7 @@ class AppStore extends ChangeNotifier {
     });
   }
 
-  /// 收集所有页面里所有控件（含曲线多序列）要订阅的主题
+  /// 收集所有页面里所有控件（含曲线多序列、文本模板里的主题）要订阅的主题
   Set<String> subscribeTopics() {
     final s = <String>{};
     for (final p in pages) {
@@ -549,6 +581,12 @@ class AppStore extends ChangeNotifier {
         for (final c in w.series) {
           if (c.topic.trim().isNotEmpty) s.add(c.topic.trim());
         }
+        // 文本控件可以在一个模板里拼多个主题
+        if (w.type == PanelWidgetType.text) {
+          s.addAll(templateTopics(w.text));
+        }
+        // 调试台要看全部消息
+        if (w.type == PanelWidgetType.console) s.add('#');
       }
     }
     return s;
@@ -609,7 +647,8 @@ class AppStore extends ChangeNotifier {
           if (w.series.isEmpty && w.topic.trim() == topic) {
             paths.add(w.jsonPath);
           }
-        } else if (w.type == PanelWidgetType.value &&
+        } else if ((w.type == PanelWidgetType.value ||
+                w.type == PanelWidgetType.gauge) &&
             w.topic.trim() == topic) {
           paths.add(w.jsonPath);
         }
@@ -702,6 +741,35 @@ class AppStore extends ChangeNotifier {
     }
   }
 
+  /// 画布高度自动贴合「最下面那个控件」——
+  /// 之前每次改完控件都要手动去页面设置里调高度，否则底部留白一大截、
+  /// 摇杆反而变成要滑动才能摸到。现在每次改动后自动算一次。
+  void fitCanvas({bool persist = true}) {
+    if (pages.isEmpty) return;
+    final p = page;
+    if (p.layout != PanelLayout.free) return;
+    if (p.widgets.isEmpty) {
+      if (p.canvasHeight != 420) {
+        p.canvasHeight = 420;
+        if (persist) save();
+        notifyListeners();
+      }
+      return;
+    }
+    var bottom = 0.0;
+    for (final w in p.widgets) {
+      final b = w.y + w.h;
+      if (b > bottom) bottom = b;
+    }
+    // 底部留 24 设计像素余量，最少 420
+    final target = (bottom + 24).clamp(420.0, 4000.0).toDouble();
+    if ((target - p.canvasHeight).abs() >= 1) {
+      p.canvasHeight = target;
+      if (persist) save();
+      notifyListeners();
+    }
+  }
+
   /// 按控件自带的宽度/高度档位重新自动排一遍（拖动乱了可以一键复原）
   void autoArrangePage(int i) {
     if (i < 0 || i >= pages.length) return;
@@ -749,6 +817,11 @@ class AppStore extends ChangeNotifier {
     for (final c in w.series) {
       subscribeTopic(c.topic);
     }
+    if (w.type == PanelWidgetType.console) subscribeTopic('#');
+    for (final t in templateTopics(w.text)) {
+      subscribeTopic(t);
+    }
+    fitCanvas(persist: false);
     save();
     notifyListeners();
   }
@@ -764,17 +837,24 @@ class AppStore extends ChangeNotifier {
     for (final c in w.series) {
       subscribeTopic(c.topic);
     }
+    for (final t in templateTopics(w.text)) {
+      subscribeTopic(t);
+    }
+    fitCanvas(persist: false);
     save();
     notifyListeners();
   }
 
   /// 控件参数被外部直接修改后，触发保存 + 刷新
   void applyWidgetChange() {
+    fitCanvas(persist: false);
     save();
     notifyListeners();
   }
 
-  void removeWidget(PanelWidget w) {    page.widgets.remove(w);
+  void removeWidget(PanelWidget w) {
+    page.widgets.remove(w);
+    fitCanvas(persist: false);
     save();
     notifyListeners();
   }
@@ -793,7 +873,10 @@ class AppStore extends ChangeNotifier {
       {bool persist = false}) {
     w.x = x;
     w.y = y;
-    if (persist) save();
+    if (persist) {
+      fitCanvas(persist: false);
+      save();
+    }
     notifyListeners();
   }
 
@@ -801,7 +884,10 @@ class AppStore extends ChangeNotifier {
       {bool persist = false}) {
     w.w = width.clamp(36, 360);
     w.h = height.clamp(28, 900);
-    if (persist) save();
+    if (persist) {
+      fitCanvas(persist: false);
+      save();
+    }
     notifyListeners();
   }
 
@@ -816,14 +902,55 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
+  void setKeepAlive(bool v) {
+    keepAlive = v;
+    save();
+    notifyListeners();
+  }
+
+  void markNetworkPrimed() {
+    if (networkPrimed) return;
+    networkPrimed = true;
+    save();
+  }
+
+  /// 文本控件的模板渲染（支持多主题拼接）
+  String renderText(PanelWidget w) {
+    final t = w.topic.trim();
+    final self = t.isEmpty ? '' : extractValue(latest[t] ?? '', w.jsonPath);
+    return renderTemplate(w.text, latest, self: self);
+  }
+
   void clearHistory() {
     history.clear();
     save();
     notifyListeners();
   }
 
+  /// 只清掉 older 之前的数据点（例如只保留最近 2 小时 / 7 天）
+  void clearHistoryBefore(Duration older) {
+    final cut = DateTime.now().subtract(older).millisecondsSinceEpoch;
+    for (final k in history.keys.toList()) {
+      final kept = history[k]!.where((p) => p.ts >= cut).toList();
+      if (kept.isEmpty) {
+        history.remove(k);
+      } else {
+        history[k] = kept;
+      }
+    }
+    save();
+    notifyListeners();
+  }
+
   void clearLogs() {
     logs.clear();
+    notifyListeners();
+  }
+
+  /// 清掉 older 之前的日志（2 小时 / 24 小时 / 7 天）
+  void clearLogsBefore(Duration older) {
+    final cut = DateTime.now().subtract(older).millisecondsSinceEpoch;
+    logs.removeWhere((e) => e.ts < cut);
     notifyListeners();
   }
 
@@ -873,6 +1000,7 @@ class AppStore extends ChangeNotifier {
       final j = jsonDecode(s) as Map<String, dynamic>;
       config = MqttConfig.fromJson(j['config'] ?? {});
       darkMode = j['darkMode'] ?? true;
+      keepAlive = j['keepAlive'] ?? keepAlive;
       pages = (j['pages'] as List? ?? [])
           .map((e) => PanelPage.fromJson(e))
           .toList();

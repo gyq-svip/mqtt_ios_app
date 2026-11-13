@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../app_store.dart';
 import '../models.dart';
+import '../widget_library.dart';
 import '../widgets/panel_card.dart';
 import 'edit_widget_screen.dart';
 
@@ -59,24 +60,154 @@ class _PanelScreenState extends State<PanelScreen> {
     final page = store.page;
     final editing = store.editing;
     return Scaffold(
-      body: Column(
+      body: Stack(
         children: [
-          _pageBar(context, store),
-          if (editing && page.layout == PanelLayout.free)
-            _editHint(context),
-          Expanded(
-            child: page.layout == PanelLayout.grid
-                ? _gridView(context, store, page)
-                : _freeView(context, store, page),
+          Column(
+            children: [
+              _pageBar(context, store),
+              if (editing && page.layout == PanelLayout.free) _editHint(context),
+              Expanded(
+                child: Padding(
+                  // 编辑时底部悬浮控件库占 92px，给内容留出来，别把最后一排挡住
+                  padding: EdgeInsets.only(bottom: editing ? 92 : 0),
+                  child: page.layout == PanelLayout.grid
+                      ? _gridView(context, store, page)
+                      : _freeView(context, store, page),
+                ),
+              ),
+            ],
+          ),
+          if (editing)
+            Positioned(left: 0, right: 0, bottom: 0, child: _dock(context, store)),
+        ],
+      ),
+    );
+  }
+
+  // ---------------- 底部悬浮控件库（只在编辑模式出现） ----------------
+  Widget _dock(BuildContext context, AppStore store) {
+    final cs = Theme.of(context).colorScheme;
+    final bottomInset = MediaQuery.of(context).padding.bottom;
+    return Container(
+      padding: EdgeInsets.only(bottom: bottomInset + 4),
+      decoration: BoxDecoration(
+        color: cs.surface.withOpacity(0.97),
+        border: Border(top: BorderSide(color: cs.outline.withOpacity(0.25))),
+        boxShadow: const [
+          BoxShadow(color: Colors.black26, blurRadius: 10, offset: Offset(0, -2))
+        ],
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            height: 66,
+            child: ListView.separated(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              itemCount: PanelWidgetType.values.length + 1,
+              separatorBuilder: (_, __) => const SizedBox(width: 4),
+              itemBuilder: (_, i) {
+                if (i == PanelWidgetType.values.length) {
+                  // 末尾：新建页面
+                  return _dockItem(
+                    context,
+                    icon: Icons.add_box_outlined,
+                    label: '新页面',
+                    color: cs.primary,
+                    onTap: () => _addPage(context, store),
+                  );
+                }
+                final t = PanelWidgetType.values[i];
+                return _dockItem(
+                  context,
+                  icon: iconForType(t),
+                  label: widgetTypeName(t),
+                  color: cs.onSurface.withOpacity(0.85),
+                  onTap: () => _quickAdd(context, store, t),
+                  onLongPress: () => _quickAdd(context, store, t, edit: true),
+                );
+              },
+            ),
           ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => _add(context, store),
-        icon: const Icon(Icons.add, size: 18),
-        label: const Text('添加控件'),
+    );
+  }
+
+  Widget _dockItem(
+    BuildContext context, {
+    required IconData icon,
+    required String label,
+    required Color color,
+    required VoidCallback onTap,
+    VoidCallback? onLongPress,
+  }) {
+    final cs = Theme.of(context).colorScheme;
+    return InkWell(
+      onTap: onTap,
+      onLongPress: onLongPress,
+      borderRadius: BorderRadius.circular(10),
+      child: SizedBox(
+        width: 56,
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Container(
+              width: 32,
+              height: 32,
+              decoration: BoxDecoration(
+                color: cs.primary.withOpacity(0.10),
+                borderRadius: BorderRadius.circular(9),
+              ),
+              child: Icon(icon, size: 18, color: color),
+            ),
+            const SizedBox(height: 3),
+            Text(label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                    fontSize: 9, color: cs.onSurface.withOpacity(0.75))),
+          ],
+        ),
       ),
     );
+  }
+
+  /// 点底部图标直接加一个带示例参数的控件；长按先打开参数编辑
+  void _quickAdd(BuildContext context, AppStore store, PanelWidgetType t,
+      {bool edit = false}) {
+    final id = 'w${DateTime.now().microsecondsSinceEpoch}';
+    final w = sampleWidget(t, id);
+    if (store.page.layout == PanelLayout.free) {
+      var ny = 12.0;
+      for (final o in store.page.widgets) {
+        final b = o.y + o.h + 8;
+        if (b > ny) ny = b;
+      }
+      w.x = ((kDesignWidth - w.w) / 2).clamp(0.0, kDesignWidth - w.w).toDouble();
+      w.y = ny;
+    }
+    if (edit) {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => EditWidgetScreen(null,
+              initialType: t,
+              initial: w,
+              freeMode: store.page.layout == PanelLayout.free),
+        ),
+      );
+      return;
+    }
+    store.addWidget(w);
+    setState(() => _selId = w.id);
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(
+        duration: const Duration(milliseconds: 1400),
+        content: Text('已添加「${widgetTypeName(t)}」· 长按底部图标可先改参数'),
+      ));
   }
 
   Widget _editHint(BuildContext context) {
@@ -85,133 +216,10 @@ class _PanelScreenState extends State<PanelScreen> {
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(12, 6, 12, 8),
       child: Text(
-        '编辑模式：按住控件任意位置即可拖动 · 右下角方块改大小 · 拖空白处滚动画布',
+        '编辑模式：拖控件任意位置移动 · 右下角方块改大小 · 底部选控件添加 · 高度自动贴合内容',
         style: TextStyle(fontSize: 10, color: cs.primary.withOpacity(0.85)),
       ),
     );
-  }
-
-  void _add(BuildContext context, AppStore store) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(18))),
-      builder: (_) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 14, 16, 20),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Text('选择控件类型',
-                  style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold)),
-              const SizedBox(height: 4),
-              Text('每个控件都能绑定任意 MQTT 主题和参数',
-                  style: TextStyle(
-                      fontSize: 10,
-                      color: Theme.of(context)
-                          .colorScheme
-                          .onSurface
-                          .withOpacity(0.6))),
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 8,
-                children: [
-                  for (final t in PanelWidgetType.values)
-                    SizedBox(
-                      width: 102,
-                      child: OutlinedButton.icon(
-                        style: OutlinedButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 6, vertical: 9),
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(11)),
-                        ),
-                        icon: Icon(_iconForType(t), size: 16),
-                        label: Text(widgetTypeName(t),
-                            style: const TextStyle(fontSize: 10)),
-                        onPressed: () {
-                          Navigator.pop(context);
-                          final free =
-                              store.page.layout == PanelLayout.free;
-                          final big = t == PanelWidgetType.chart ||
-                              t == PanelWidgetType.log ||
-                              t == PanelWidgetType.group ||
-                              t == PanelWidgetType.joystick ||
-                              t == PanelWidgetType.dpad;
-                          // 自由画布：新控件放到现有控件下方，不跟别人叠在一起
-                          var nx = 12.0;
-                          var ny = 12.0;
-                          if (free) {
-                            for (final o in store.page.widgets) {
-                              final bottom = o.y + o.h + 8;
-                              if (bottom > ny) ny = bottom;
-                            }
-                          }
-                          final square = t == PanelWidgetType.dpad;
-                          final nw = square ? 190.0 : (big ? 336.0 : 104.0);
-                          final nh = square ? 200.0 : (big ? 170.0 : 56.0);
-                          final w = PanelWidget(
-                            id: 'w${DateTime.now().microsecondsSinceEpoch}',
-                            type: t,
-                            colSpan: big ? 4 : 2,
-                            span: big ? 2 : 1,
-                            heightLevel: t == PanelWidgetType.group ? 0 : 2,
-                            // 方向键默认不设"松开值"，避免车收到意外的 off
-                            payloadOff:
-                                t == PanelWidgetType.dpad ? '' : 'off',
-                            w: nw,
-                            h: nh,
-                            x: nx,
-                            y: ny,
-                          );
-                          if (free) store.growCanvas(ny + nh + 60);
-                          Navigator.push(
-                            context,
-                            MaterialPageRoute(
-                              builder: (_) => EditWidgetScreen(null,
-                                  initialType: t, initial: w, freeMode: free),
-                            ),
-                          );
-                        },
-                      ),
-                    ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  IconData _iconForType(PanelWidgetType t) {
-    switch (t) {
-      case PanelWidgetType.group:
-        return Icons.dashboard_outlined;
-      case PanelWidgetType.switcher:
-        return Icons.power_settings_new;
-      case PanelWidgetType.button:
-        return Icons.touch_app_outlined;
-      case PanelWidgetType.value:
-        return Icons.speed_outlined;
-      case PanelWidgetType.chart:
-        return Icons.show_chart;
-      case PanelWidgetType.log:
-        return Icons.article_outlined;
-      case PanelWidgetType.slider:
-        return Icons.tune;
-      case PanelWidgetType.indicator:
-        return Icons.lightbulb_outline;
-      case PanelWidgetType.joystick:
-        return Icons.sports_esports_outlined;
-      case PanelWidgetType.dpad:
-        return Icons.gamepad_outlined;
-      case PanelWidgetType.text:
-        return Icons.text_fields;
-    }
   }
 
   // ---------------- 页面标签栏 ----------------
@@ -408,17 +416,38 @@ class _PanelScreenState extends State<PanelScreen> {
                   controller: height,
                   keyboardType: TextInputType.number,
                   decoration: const InputDecoration(
-                      labelText: '画布高度（设计像素）', isDense: true),
-                  onSubmitted: (v) =>
-                      store.setCanvasHeight(i, double.tryParse(v) ?? 900),
+                      labelText: '画布高度（留空 = 自动贴合内容）',
+                      isDense: true),
+                  onSubmitted: (v) {
+                    final d = double.tryParse(v);
+                    if (d == null) {
+                      store.fitCanvas();
+                    } else {
+                      store.setCanvasHeight(i, d);
+                    }
+                    setS(() {});
+                  },
                 ),
                 const SizedBox(height: 4),
-                // 拖乱了 / 想回到整齐排列时，一键按各控件的宽高档位重排
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: TextButton.icon(
+                Wrap(spacing: 6, children: [
+                  // 高度自动贴合最下面那个控件（每次改动也会自动算）
+                  TextButton.icon(
+                    onPressed: () {
+                      store.fitCanvas();
+                      height.text =
+                          store.pages[i].canvasHeight.toStringAsFixed(0);
+                      setS(() {});
+                    },
+                    icon: const Icon(Icons.vertical_align_bottom, size: 17),
+                    label: const Text('贴合内容高度',
+                        style: TextStyle(fontSize: 12)),
+                  ),
+                  // 拖乱了 / 想回到整齐排列时，一键按各控件的宽高档位重排
+                  TextButton.icon(
                     onPressed: () {
                       store.autoArrangePage(i);
+                      height.text =
+                          store.pages[i].canvasHeight.toStringAsFixed(0);
                       setS(() {});
                     },
                     icon: const Icon(Icons.auto_awesome_mosaic_outlined,
@@ -426,7 +455,7 @@ class _PanelScreenState extends State<PanelScreen> {
                     label: const Text('重新自动排布',
                         style: TextStyle(fontSize: 12)),
                   ),
-                ),
+                ]),
               ],
               const SizedBox(height: 14),
               Row(children: [
@@ -446,8 +475,12 @@ class _PanelScreenState extends State<PanelScreen> {
                   onPressed: () {
                     store.renamePage(i, rename.text.trim());
                     if (page.layout == PanelLayout.free) {
-                      store.setCanvasHeight(
-                          i, double.tryParse(height.text) ?? 900);
+                      final d = double.tryParse(height.text);
+                      if (d == null) {
+                        store.fitCanvas();
+                      } else {
+                        store.setCanvasHeight(i, d);
+                      }
                     }
                     Navigator.pop(context);
                   },
@@ -490,7 +523,10 @@ class _PanelScreenState extends State<PanelScreen> {
                         final width = widthFor(w.colSpan);
                         final tall = w.type == PanelWidgetType.chart ||
                             w.type == PanelWidgetType.log ||
-                            w.type == PanelWidgetType.joystick;
+                            w.type == PanelWidgetType.joystick ||
+                            w.type == PanelWidgetType.camera ||
+                            w.type == PanelWidgetType.console ||
+                            w.type == PanelWidgetType.gauge;
                         final height =
                             tall ? w.gridHeight() + 60 : w.gridHeight();
                         Widget tile = Container(
@@ -856,10 +892,11 @@ class _PanelScreenState extends State<PanelScreen> {
             Icon(Icons.dashboard_customize_outlined,
                 size: 48, color: Theme.of(context).colorScheme.primary),
             const SizedBox(height: 12),
-            const Text('这个页面是空的，点右下角添加控件',
+            const Text('这个页面是空的',
                 style: TextStyle(fontSize: 13)),
             const SizedBox(height: 6),
-            Text('自由画布模式下按住控件就能拖到任意位置，右下角方块改大小',
+            Text('点右上角铅笔进入编辑模式，底部会出现控件库，点一下就添加',
+                textAlign: TextAlign.center,
                 style: TextStyle(
                     fontSize: 10,
                     color: Theme.of(context)

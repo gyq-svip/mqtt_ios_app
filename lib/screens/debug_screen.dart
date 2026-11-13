@@ -91,6 +91,18 @@ class _DebugScreenState extends State<DebugScreen> {
               ),
             ),
           ),
+          const SizedBox(height: 6),
+          Row(children: [
+            Icon(Icons.info_outline, size: 12, color: cs.primary.withOpacity(0.7)),
+            const SizedBox(width: 4),
+            Expanded(
+              child: Text(
+                '想让日志常驻面板？编辑模式 → 底部「调试台」，可以摆在任意位置',
+                style: TextStyle(
+                    fontSize: 9.5, color: cs.onSurface.withOpacity(0.5)),
+              ),
+            ),
+          ]),
           const SizedBox(height: 8),
           // ---- 过滤 ----
           Row(
@@ -121,13 +133,38 @@ class _DebugScreenState extends State<DebugScreen> {
                 ],
                 onChanged: (v) => setState(() => _dir = v ?? 'all'),
               ),
-              IconButton(
-                tooltip: '清空日志',
+              PopupMenuButton<String>(
+                tooltip: '清理日志',
                 icon: const Icon(Icons.delete_outline, size: 19),
-                onPressed: () {
-                  store.clearLogs();
+                onSelected: (v) {
+                  final d = v == '2h'
+                      ? const Duration(hours: 2)
+                      : v == '24h'
+                          ? const Duration(hours: 24)
+                          : v == '7d'
+                              ? const Duration(days: 7)
+                              : null;
+                  if (d == null) {
+                    store.clearLogs();
+                  } else {
+                    store.clearLogsBefore(d);
+                  }
                   setState(() {});
                 },
+                itemBuilder: (_) => const [
+                  PopupMenuItem(
+                      value: '2h',
+                      child: Text('清除 2 小时前', style: TextStyle(fontSize: 12))),
+                  PopupMenuItem(
+                      value: '24h',
+                      child: Text('清除 24 小时前', style: TextStyle(fontSize: 12))),
+                  PopupMenuItem(
+                      value: '7d',
+                      child: Text('清除 7 天前', style: TextStyle(fontSize: 12))),
+                  PopupMenuItem(
+                      value: 'all',
+                      child: Text('全部清空', style: TextStyle(fontSize: 12))),
+                ],
               ),
             ],
           ),
