@@ -689,7 +689,8 @@ class _PanelScreenState extends State<PanelScreen> {
       final scale = (box.maxWidth - 16) / kDesignWidth;
       final canvasW = kDesignWidth * scale;
       final canvasH = page.canvasHeight * scale + 40;
-      return SingleChildScrollView(
+      return Stack(children: [
+        SingleChildScrollView(
         controller: _canvasScroll,
         // 编辑模式禁用滚动，避免竖向拖动被滚动条抢走（这是之前拖不准的主因）
         physics: editing ? const NeverScrollableScrollPhysics() : null,
@@ -766,8 +767,71 @@ class _PanelScreenState extends State<PanelScreen> {
           ),
           ),
         ),
-      );
+        ),
+        // 编辑模式的浮动滚动按钮：控件占满屏幕时没法拖空白处滚动，用这个滚
+        if (editing && canvasH > box.maxHeight + 24) ...[
+          Positioned(
+            right: 10,
+            bottom: 138,
+            child: _canvasScrollButton(
+              icon: Icons.keyboard_arrow_up,
+              tooltip: '向上滚一屏',
+              onTap: () => _scrollCanvasBy(-box.maxHeight * 0.7),
+            ),
+          ),
+          Positioned(
+            right: 10,
+            bottom: 82,
+            child: _canvasScrollButton(
+              icon: Icons.keyboard_arrow_down,
+              tooltip: '向下滚一屏',
+              onTap: () => _scrollCanvasBy(box.maxHeight * 0.7),
+            ),
+          ),
+          Positioned(
+            right: 10,
+            bottom: 26,
+            child: _canvasScrollButton(
+              icon: Icons.vertical_align_top,
+              tooltip: '回到顶部',
+              onTap: () => _scrollCanvasBy(-1e6),
+            ),
+          ),
+        ],
+      ]);
     });
+  }
+
+  /// 编辑模式浮动的"滚动一屏"按钮
+  Widget _canvasScrollButton({
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onTap,
+  }) {
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: Colors.black.withOpacity(0.42),
+        shape: const CircleBorder(),
+        elevation: 3,
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(7),
+            child: Icon(icon, size: 22, color: Colors.white),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _scrollCanvasBy(double dy) {
+    if (!_canvasScroll.hasClients) return;
+    final pos = _canvasScroll.position;
+    final target = (_canvasScroll.offset + dy).clamp(0.0, pos.maxScrollExtent);
+    _canvasScroll.animateTo(target.toDouble(),
+        duration: const Duration(milliseconds: 240), curve: Curves.easeOut);
   }
 
   Widget _freeCard(BuildContext context, AppStore store, PanelPage page, int i,
