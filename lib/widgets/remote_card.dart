@@ -70,7 +70,18 @@ class RemoteBody extends StatelessWidget {
           : (bound ? accent : cs.onSurface.withOpacity(0.38));
       final fs = round ? 13.0 : 11.0;
       final name = b.label.isEmpty ? remoteRoleLabel(b.role) : b.label;
-      return Material(
+      return GestureDetector(
+        // 长按开始连发 / 松手停止（像遥控车那样，按多久发多久）
+        onLongPressStart: (store.editing || store.irLearnMode)
+            ? null
+            : (_) => _startRepeat(context, b),
+        onLongPressEnd: (store.editing || store.irLearnMode)
+            ? null
+            : (_) => _stopRepeat(b),
+        onLongPressCancel: (store.editing || store.irLearnMode)
+            ? null
+            : () => _stopRepeat(b),
+        child: Material(
         color: c.withOpacity(dark ? 0.16 : 0.12),
         shape: round
             ? const CircleBorder()
@@ -84,13 +95,6 @@ class RemoteBody extends StatelessWidget {
               : () => store.irLearnMode
                   ? _learn(context, b)   // 学习模式开：点一下就是学习
                   : _send(context, b),
-          // 学习模式关时，长按 = 「长按发射」（模拟按住遥控器不放）；
-          // 学习模式开时，长按也走学习。卡片太矮（没有标题栏开关）时保留长按学习兜底。
-          onLongPress: store.editing
-              ? null
-              : () => (store.irLearnMode || !showTitle)
-                  ? _learn(context, b)
-                  : _sendHold(context, b),
           child: Container(
             height: height,
             alignment: Alignment.center,
@@ -116,6 +120,7 @@ class RemoteBody extends StatelessWidget {
             ),
           ),
         ),
+      ),
       );
     }
 
@@ -338,12 +343,35 @@ class RemoteBody extends StatelessWidget {
     );
   }
 
-  /// 轻点：发一帧
-  void _send(BuildContext context, RemoteButton b) => _sendWith(context, b, 0);
+  /// 轻点：没配 holdMs 就发 1 帧；配了就按 holdMs 固定长按（点一下也能长按 2 秒）
+  void _send(BuildContext context, RemoteButton b) =>
+      _sendWith(context, b, b.holdMs > 0 ? b.holdMs : 0);
 
-  /// 长按：按 holdMs（未设置则默认 1.2 秒）连续发射，模拟按住不放
-  void _sendHold(BuildContext context, RemoteButton b) =>
-      _sendWith(context, b, b.holdMs > 0 ? b.holdMs : 1200);
+  /// 按住：让固件开始连发（status 会回「连发】开始」）
+  void _startRepeat(BuildContext context, RemoteButton b) {
+    if (w.pubTopic.trim().isEmpty) return;
+    if (b.code.trim().isEmpty) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(
+            duration: Duration(milliseconds: 1900),
+            content: Text('这个键还没学编码：点标题栏「学习」开关，再点它')));
+      return;
+    }
+    store.haptic();
+    store.publish(w.pubTopic.trim(), '{"cmd":"start","code":"${_escape(b.code)}"}',
+        retain: false,
+        qos: w.qos,
+        op: '${w.title} · ${b.label}（按住连发）',
+        kind: '遥控');
+  }
+
+  /// 松手：让固件停止连发
+  void _stopRepeat(RemoteButton b) {
+    if (w.pubTopic.trim().isEmpty) return;
+    store.publish(w.pubTopic.trim(), '{"cmd":"stop"}',
+        retain: false, qos: w.qos, op: '${w.title} · 停止连发', kind: '遥控');
+  }
 
   void _sendWith(BuildContext context, RemoteButton b, int holdMs) {
     if (w.pubTopic.trim().isEmpty) {

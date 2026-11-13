@@ -408,9 +408,9 @@ class _RemoteEditScreenState extends State<RemoteEditScreen> {
               keyboardType: TextInputType.number,
               style: const TextStyle(fontSize: 11),
               decoration: const InputDecoration(
-                labelText: '长按时长（毫秒，留空=不支持长按）',
+                labelText: '点按时长（毫秒，留空=只发 1 帧）',
                 hintText: '如 2000；投影仪开机这类要长按的键才填',
-                helperText: '留空/0 = 普通轻点，只发 1 帧；2000 ≈ 按住 2 秒',
+                helperText: '轻点一下按此时长发；按住不放则一直发到松手（与时长无关）',
                 helperMaxLines: 2,
                 isDense: true,
                 contentPadding:
