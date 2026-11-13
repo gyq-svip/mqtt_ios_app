@@ -31,7 +31,9 @@ class _IrLearnScreenState extends State<IrLearnScreen> {
   bool _learning = false;
   int _left = 0;
   Timer? _tick;
-  String _lastCode = '';
+  /// 上次处理过的消息序号。用序号而不是内容判断"是否来了新消息"，
+  /// 否则同一个按键重复学习时内容完全一样，会被当成没有新消息而不弹窗。
+  int _lastSeq = 0;
 
   @override
   void initState() {
@@ -65,8 +67,10 @@ class _IrLearnScreenState extends State<IrLearnScreen> {
   void _onStore() {
     if (!_learning || !mounted) return;
     final raw = _store?.latest[_codeTopic];
-    if (raw == null || raw.isEmpty || raw == _lastCode) return;
-    _lastCode = raw;
+    final seq = _store?.topicSeq[_codeTopic] ?? 0;
+    // ★ 用「序号变化」判断有新消息；不比对内容，这样重复学习同一个按键也能正常弹窗
+    if (raw == null || raw.isEmpty || seq == _lastSeq) return;
+    _lastSeq = seq;
     final code = _extractCode(raw);
     _stopLearn();
     if (!mounted) return;
@@ -92,7 +96,7 @@ class _IrLearnScreenState extends State<IrLearnScreen> {
     // ★ 关键修复：学习前必须先订阅 <node>/code，否则节点发回的编码 App 收不到
     _store?.subscribeTopic(_codeTopic);
     _store?.subscribeTopic('${node.trim()}/state');
-    _lastCode = _store?.latest[_codeTopic] ?? '';
+    _lastSeq = _store?.topicSeq[_codeTopic] ?? 0;
     setState(() {
       _learning = true;
       _left = 20;

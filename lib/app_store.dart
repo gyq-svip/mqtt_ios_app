@@ -45,6 +45,11 @@ class AppStore extends ChangeNotifier {
   List<CustomAction> actions = [];
 
   final Map<String, String> latest = {};
+  /// 每个主题"收到过多少条消息"的计数。
+  /// 用于判断"又来了一条新消息"——不能靠比对 payload 内容，
+  /// 否则同一个红外按键重复学习时内容相同，会被误判为"没有新消息"
+  /// （红外学习不自动保存就是这个原因）。
+  final Map<String, int> topicSeq = {};
   final Map<String, List<DataPoint>> history = {};
   final List<LogEntry> logs = [];
 
@@ -885,6 +890,7 @@ class AppStore extends ChangeNotifier {
 
   void _onMessage(String topic, String payload) {
     latest[topic] = payload;
+    topicSeq[topic] = (topicSeq[topic] ?? 0) + 1;   // 每来一条就 +1，供"是否有新消息"判断
     _addLog('in', topic, payload);
 
     // 找到所有引用该主题的曲线序列 / 数值控件，按其 jsonPath 记点
