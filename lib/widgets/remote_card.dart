@@ -1,9 +1,11 @@
-// 红外遥控器控件：自定义按键网格，点一下把编码按模板发出去。
+// 红外遥控器控件：仿真遥控器布局（方向键十字 + 功能键 + 音量/频道 + 自定义键）。
+// 标准键位由 RemoteButton.role 决定位置；自定义键（role 为空）排在底部。
 // 编码来自「管理 → 红外学习」，也可以手填任意内容（不一定是红外码）。
 import 'package:flutter/material.dart';
 
 import '../app_store.dart';
 import '../models.dart';
+import '../screens/ir_learn_screen.dart';
 
 class RemoteBody extends StatelessWidget {
   final PanelWidget w;
@@ -19,15 +21,140 @@ class RemoteBody extends StatelessWidget {
     required this.h,
   });
 
-  static const double _gap = 4;
+  static const double _gap = 5;
 
   @override
   Widget build(BuildContext context) {
     final cs = Theme.of(context).colorScheme;
-    final btns =
+    final all =
         w.remoteButtons.isEmpty ? defaultRemoteButtons() : w.remoteButtons;
-    final cols = w.remoteCols.clamp(2, 6);
-    final showTitle = h > 58;
+
+    // 按 role 拆成标准键（固定位置）和自定义键（底部网格）
+    final byRole = <String, RemoteButton>{};
+    final custom = <RemoteButton>[];
+    for (final b in all) {
+      if (b.role.isNotEmpty && isStandardRole(b.role)) {
+        byRole.putIfAbsent(b.role, () => b);
+      } else {
+        custom.add(b);
+      }
+    }
+    final total = all.length;
+    final showTitle = h > 56;
+
+    // 一个按键：填满父级宽度，给定高度；round 时为圆形（用于 OK 中心键）
+    Widget k(RemoteButton? b, {bool round = false, double height = 34}) {
+      if (b == null) return const SizedBox.shrink();
+      final dark = Theme.of(context).brightness == Brightness.dark;
+      final c = b.color != 0 ? Color(b.color) : accent;
+      final fs = round ? 13.0 : 11.0;
+      final name = b.label.isEmpty ? remoteRoleLabel(b.role) : b.label;
+      return Material(
+        color: c.withOpacity(dark ? 0.16 : 0.12),
+        shape: round
+            ? const CircleBorder()
+            : RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
+        child: InkWell(
+          borderRadius: round
+              ? BorderRadius.circular(40)
+              : BorderRadius.circular(10),
+          onTap: store.editing ? null : () => _send(context, b),
+          child: Container(
+            height: height,
+            alignment: Alignment.center,
+            padding: const EdgeInsets.symmetric(horizontal: 2),
+            decoration: BoxDecoration(
+              shape: round ? BoxShape.circle : BoxShape.rectangle,
+              borderRadius: round ? null : BorderRadius.circular(10),
+              border: Border.all(color: c.withOpacity(round ? 0.5 : 0.42)),
+            ),
+            child: Text(
+              name,
+              textAlign: TextAlign.center,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: fs,
+                height: 1.05,
+                fontWeight: FontWeight.w600,
+                color: c,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    // 一排两个（音量 / 频道）：各占一半宽
+    Widget pair(String a, String bRole) => Row(
+          children: [
+            Expanded(child: k(byRole[a])),
+            const SizedBox(width: _gap),
+            Expanded(child: k(byRole[bRole])),
+          ],
+        );
+
+    // 方向键十字：上 / 左·确定·右 / 下
+    Widget dpad() => Column(
+          children: [
+            Row(mainAxisAlignment: MainAxisAlignment.center,
+                children: [SizedBox(width: 56, child: k(byRole['up']))]),
+            const SizedBox(height: _gap),
+            Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              SizedBox(width: 56, child: k(byRole['left'])),
+              const SizedBox(width: _gap),
+              SizedBox(width: 64, height: 64, child: k(byRole['ok'], round: true, height: 64)),
+              const SizedBox(width: _gap),
+              SizedBox(width: 56, child: k(byRole['right'])),
+            ]),
+            const SizedBox(height: _gap),
+            Row(mainAxisAlignment: MainAxisAlignment.center,
+                children: [SizedBox(width: 56, child: k(byRole['down']))]),
+          ],
+        );
+
+    // 功能行：菜单 / 返回 / 主页
+    Widget funcRow() => Row(
+          children: [
+            Expanded(child: k(byRole['menu'])),
+            const SizedBox(width: _gap),
+            Expanded(child: k(byRole['back'])),
+            const SizedBox(width: _gap),
+            Expanded(child: k(byRole['home'])),
+          ],
+        );
+
+    // 自定义键网格（底部）
+    Widget customArea() {
+      if (custom.isEmpty) return const SizedBox.shrink();
+      final cols = w.remoteCols.clamp(2, 6);
+      final rows = (custom.length / cols).ceil();
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const SizedBox(height: 8),
+          Text('自定义',
+              style: TextStyle(
+                  fontSize: 9.5, color: cs.onSurface.withOpacity(0.42))),
+          const SizedBox(height: 4),
+          for (int r = 0; r < rows; r++) ...[
+            if (r > 0) const SizedBox(height: _gap),
+            Row(
+              children: [
+                for (int c = 0; c < cols; c++) ...[
+                  if (c > 0) const SizedBox(width: _gap),
+                  Expanded(
+                    child: (r * cols + c) < custom.length
+                        ? k(custom[r * cols + c], height: 32)
+                        : const SizedBox.shrink(),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ],
+      );
+    }
 
     return Padding(
       padding: EdgeInsets.fromLTRB(7, showTitle ? 5 : 4, 7, 5),
@@ -51,7 +178,7 @@ class RemoteBody extends StatelessWidget {
                         color: accent),
                   ),
                 ),
-                Text('${btns.length} 键',
+                Text('$total 键',
                     style: TextStyle(
                         fontSize: 8.5,
                         color: cs.onSurface.withOpacity(0.45))),
@@ -60,71 +187,23 @@ class RemoteBody extends StatelessWidget {
             const SizedBox(height: 4),
           ],
           Expanded(
-            child: LayoutBuilder(
-              builder: (context, box) {
-                final rows = (btns.length / cols).ceil();
-                if (rows == 0) return const SizedBox.shrink();
-                final cw = (box.maxWidth - _gap * (cols - 1)) / cols;
-                final ch = (box.maxHeight - _gap * (rows - 1)) / rows;
-                return Column(
-                  children: [
-                    for (int r = 0; r < rows; r++) ...[
-                      if (r > 0) const SizedBox(height: _gap),
-                      Row(
-                        children: [
-                          for (int c = 0; c < cols; c++) ...[
-                            if (c > 0) const SizedBox(width: _gap),
-                            SizedBox(
-                              width: cw < 0 ? 0 : cw,
-                              height: ch < 0 ? 0 : ch,
-                              child: (r * cols + c) < btns.length
-                                  ? _key(context, btns[r * cols + c], accent, ch)
-                                  : const SizedBox.shrink(),
-                            ),
-                          ],
-                        ],
-                      ),
-                    ],
-                  ],
-                );
-              },
+            child: SingleChildScrollView(
+              physics: const ClampingScrollPhysics(),
+              child: Column(
+                children: [
+                  pair('vol-', 'vol+'),
+                  const SizedBox(height: _gap),
+                  pair('ch-', 'ch+'),
+                  const SizedBox(height: 8),
+                  dpad(),
+                  const SizedBox(height: 8),
+                  funcRow(),
+                  customArea(),
+                ],
+              ),
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _key(BuildContext context, RemoteButton b, Color accent, double ch) {
-    final dark = Theme.of(context).brightness == Brightness.dark;
-    final c = b.color != 0 ? Color(b.color) : accent;
-    final fs = (ch * 0.30).clamp(9.0, 15.0);
-    return Material(
-      color: c.withOpacity(dark ? 0.16 : 0.12),
-      borderRadius: BorderRadius.circular(9),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(9),
-        onTap: store.editing ? null : () => _send(context, b),
-        child: Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(9),
-            border: Border.all(color: c.withOpacity(0.42)),
-          ),
-          alignment: Alignment.center,
-          padding: const EdgeInsets.symmetric(horizontal: 2),
-          child: Text(
-            b.label.isEmpty ? '按键' : b.label,
-            textAlign: TextAlign.center,
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(
-              fontSize: fs,
-              height: 1.1,
-              fontWeight: FontWeight.w600,
-              color: c,
-            ),
-          ),
-        ),
       ),
     );
   }
@@ -144,9 +223,141 @@ class RemoteBody extends StatelessWidget {
         : w.payload;
     final body = tpl
         .replaceAll('{code}', _escape(b.code))
-        .replaceAll('{label}', b.label);
+        .replaceAll('{label}', _escape(b.label));
     store.publish(w.pubTopic.trim(), body,
         retain: w.retain, qos: w.qos, op: '${w.title} · ${b.label}', kind: '遥控');
+  }
+
+  static String _escape(String s) =>
+      s.replaceAll('\\', '\\\\').replaceAll('"', '\\"');
+}
+
+/// 单个红外按钮：点一下发射已绑定的编码；长按进入学习页把码写回这个按钮。
+/// 只显示按键名（不显示要发的指令）。
+class IrButtonBody extends StatelessWidget {
+  final PanelWidget w;
+  final AppStore store;
+  final Color accent;
+  final double h;
+
+  const IrButtonBody({
+    super.key,
+    required this.w,
+    required this.store,
+    required this.accent,
+    required this.h,
+  });
+
+  bool get _hasCode => w.irCode.trim().isNotEmpty;
+
+  void _fire(BuildContext context) {
+    if (!_hasCode) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(
+            duration: Duration(milliseconds: 1700),
+            content: Text('这个红外按钮还没绑定编码：长按按钮去学习，或在编辑里填/学编码')));
+      return;
+    }
+    if (w.pubTopic.trim().isEmpty) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(
+            duration: Duration(milliseconds: 1700),
+            content: Text('还没填「发布主题」，先在编辑里填 ir/<节点>/cmd')));
+      return;
+    }
+    store.haptic();
+    final tpl = w.payload.trim().isEmpty
+        ? '{"cmd":"send","code":"{code}"}'
+        : w.payload;
+    final body = tpl.replaceAll('{code}', _escape(w.irCode.trim()));
+    store.publish(w.pubTopic.trim(), body,
+        retain: w.retain, qos: w.qos, op: '${w.title}（红外）', kind: '遥控');
+  }
+
+  Future<void> _learn(BuildContext context) async {
+    final code = await Navigator.push<String?>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => IrLearnScreen(
+          onLearned: (c) {
+            w.irCode = c;
+            store.applyWidgetChange();
+          },
+        ),
+      ),
+    );
+    if (code != null && code.isNotEmpty && context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          duration: const Duration(milliseconds: 1700),
+          content: Text('已绑定编码到「${w.title.isEmpty ? '红外按钮' : w.title}」')));
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    final col = w.color != 0 ? Color(w.color) : accent;
+    final name = w.title.isEmpty ? '红外按钮' : w.title;
+    final fs = w.titleSize > 0
+        ? w.titleSize.clamp(9.0, 22.0)
+        : (h * 0.30).clamp(12.0, 22.0);
+    return Padding(
+      padding: const EdgeInsets.all(6),
+      child: Material(
+        color: _hasCode
+            ? col.withOpacity(dark ? 0.18 : 0.14)
+            : cs.surfaceContainerHighest.withOpacity(0.5),
+        borderRadius: BorderRadius.circular(12),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(12),
+          onTap: store.editing ? null : () => _fire(context),
+          onLongPress: store.editing ? null : () => _learn(context),
+          child: Container(
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: _hasCode
+                    ? col.withOpacity(0.5)
+                    : cs.outline.withOpacity(0.5),
+              ),
+            ),
+            alignment: Alignment.center,
+            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Text(
+                  name,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontSize: fs,
+                    fontWeight: FontWeight.w700,
+                    color: _hasCode ? col : cs.onSurface.withOpacity(0.8),
+                  ),
+                ),
+                if (!_hasCode) ...[
+                  const SizedBox(height: 3),
+                  Text(
+                    '长按学习',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 9.5,
+                      color: cs.onSurface.withOpacity(0.5),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 
   static String _escape(String s) =>

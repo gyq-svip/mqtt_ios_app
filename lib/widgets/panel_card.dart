@@ -98,6 +98,8 @@ IconData iconForType(PanelWidgetType t) {
       return Icons.terminal;
     case PanelWidgetType.remote:
       return Icons.settings_remote;
+    case PanelWidgetType.irBtn:
+      return Icons.sensors;
   }
 }
 
@@ -262,6 +264,8 @@ class PanelCard extends StatelessWidget {
         return _ConsoleBody(w: w, store: store, accent: accent, h: height);
       case PanelWidgetType.remote:
         return RemoteBody(w: w, store: store, accent: accent, h: height);
+      case PanelWidgetType.irBtn:
+        return IrButtonBody(w: w, store: store, accent: accent, h: height);
     }
   }
 }

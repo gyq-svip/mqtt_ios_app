@@ -9,16 +9,19 @@ class _BtnEdit {
   final TextEditingController label;
   final TextEditingController code;
   int color;
+  String role; // 保留标准键位，编辑后仍能回到仿真布局
 
   _BtnEdit(RemoteButton b)
       : label = TextEditingController(text: b.label),
         code = TextEditingController(text: b.code),
-        color = b.color;
+        color = b.color,
+        role = b.role;
 
   RemoteButton toButton() => RemoteButton(
         label: label.text.trim(),
         code: code.text.trim(),
         color: color,
+        role: role,
       );
 
   void dispose() {
@@ -186,9 +189,17 @@ class _RemoteEditScreenState extends State<RemoteEditScreen> {
         .map((e) => e.toButton())
         .where((e) => e.label.isNotEmpty || e.code.isNotEmpty)
         .toList();
-    // 按键变多时把卡片高度补够，免得挤在一起
-    final rows = (w.remoteButtons.length / _cols).ceil();
-    final need = 26 + rows * 44.0 + 10;
+    // 仿真布局需要更高的卡片：标准区(音量+频道+方向键+功能≈257) + 自定义行
+    final hasStandard = w.remoteButtons
+        .any((e) => e.role.isNotEmpty && isStandardRole(e.role));
+    final customCount = w.remoteButtons
+        .where((e) => !(e.role.isNotEmpty && isStandardRole(e.role)))
+        .length;
+    final customRows = (customCount / _cols).ceil();
+    double need = 20.0;
+    if (hasStandard) need += 39 + 39 + 140 + 39; // 音量 + 频道 + 方向键 + 功能
+    need += customRows * 37.0;
+    need += 14;
     if (w.h < need) w.h = need;
     Navigator.pop(context, w);
   }
@@ -232,7 +243,9 @@ class _RemoteEditScreenState extends State<RemoteEditScreen> {
           const SizedBox(height: 8),
           Text(
             '编码支持：NEC:0x20DF10EF、RAW:9000,4500,... 或任意自定义内容。'
-            '点按键时按控件的「发送模板」发出去（默认 {"cmd":"send","code":"{code}"}）。',
+            '点按键时按控件的「发送模板」发出去（默认 {"cmd":"send","code":"{code}"}）。\n'
+            '前 12 个标准键位（音量±/频道±/上下左右/确定/菜单/返回/主页）会自动排成仿真遥控布局；'
+            '其它键点「加一个按键」添加，会排在底部「自定义」区（右侧「每行按键数」只影响自定义区）。',
             style: TextStyle(
                 fontSize: 10, height: 1.5, color: cs.onSurface.withOpacity(0.55)),
           ),
@@ -282,6 +295,21 @@ class _RemoteEditScreenState extends State<RemoteEditScreen> {
                 ),
               ),
               const SizedBox(width: 8),
+              if (isStandardRole(b.role))
+                Container(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                  decoration: BoxDecoration(
+                    color: cs.primary.withOpacity(0.12),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: Text(remoteRoleLabel(b.role),
+                      style: TextStyle(
+                          fontSize: 9.5,
+                          color: cs.primary,
+                          fontWeight: FontWeight.w600)),
+                ),
+              const SizedBox(width: 6),
               Expanded(
                 child: TextField(
                   controller: b.label,

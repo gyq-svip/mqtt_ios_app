@@ -16,7 +16,10 @@ import '../app_store.dart';
 import '../models.dart';
 
 class IrLearnScreen extends StatefulWidget {
-  const IrLearnScreen({super.key});
+  /// 非空时：学完不弹起名/入库，直接把编码回传给调用方（单个红外按钮用它绑定码）
+  final void Function(String code)? onLearned;
+
+  const IrLearnScreen({super.key, this.onLearned});
 
   @override
   State<IrLearnScreen> createState() => _IrLearnScreenState();
@@ -67,6 +70,10 @@ class _IrLearnScreenState extends State<IrLearnScreen> {
     final code = _extractCode(raw);
     _stopLearn();
     if (!mounted) return;
+    if (widget.onLearned != null) {
+      _saveCode('', code);
+      return;
+    }
     _askName(code);
   }
 
@@ -157,6 +164,11 @@ class _IrLearnScreenState extends State<IrLearnScreen> {
   }
 
   void _saveCode(String name, String code) {
+    if (widget.onLearned != null) {
+      widget.onLearned!(code);
+      if (mounted) Navigator.pop(context, code);
+      return;
+    }
     _store?.addIrCode(IrCode(
       id: 'ir${DateTime.now().microsecondsSinceEpoch}',
       name: name,

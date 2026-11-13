@@ -222,6 +222,7 @@ enum PanelWidgetType {
   camera, // 摄像头画面（MJPEG 流）
   console, // 调试台（日志 + 手动发布）
   remote, // 红外遥控器（自定义按键网格）
+  irBtn, // 单个红外按钮（点一下发射，长按去学习）
 }
 
 String widgetTypeName(PanelWidgetType t) {
@@ -256,6 +257,8 @@ String widgetTypeName(PanelWidgetType t) {
       return '调试台';
     case PanelWidgetType.remote:
       return '红外遥控';
+    case PanelWidgetType.irBtn:
+      return '红外按钮';
   }
 }
 
@@ -386,6 +389,9 @@ class PanelWidget {
   List<RemoteButton> remoteButtons;
   int remoteCols;
 
+  // 单个红外按钮：固定的发射码（点一下发，长按去学习）
+  String irCode;
+
   // 摇杆
   bool joySendContinuous; // 拖动持续发送，否则松手才发
   int joyIntervalMs; // 持续发送节流
@@ -439,6 +445,7 @@ class PanelWidget {
     this.warnAt = 0,
     List<RemoteButton>? remoteButtons,
     this.remoteCols = 3,
+    this.irCode = '',
     this.joySendContinuous = true,
     this.joyIntervalMs = 120,
     this.joyReturnCenter = true,
@@ -495,6 +502,7 @@ class PanelWidget {
         'warnAt': warnAt,
         'remoteButtons': remoteButtons.map((e) => e.toJson()).toList(),
         'remoteCols': remoteCols,
+        'irCode': irCode,
         'joySendContinuous': joySendContinuous,
         'joyIntervalMs': joyIntervalMs,
         'joyReturnCenter': joyReturnCenter,
@@ -557,6 +565,7 @@ class PanelWidget {
             .map((e) => RemoteButton.fromJson(e))
             .toList(),
         remoteCols: j['remoteCols'] ?? 3,
+        irCode: j['irCode'] ?? '',
         joySendContinuous: j['joySendContinuous'] ?? true,
         joyIntervalMs: j['joyIntervalMs'] ?? 120,
         joyReturnCenter: j['joyReturnCenter'] ?? true,
@@ -798,37 +807,91 @@ class RemoteButton {
   String code; // NEC:0x20DF10EF / RAW:9000,4500,... / 也可填任意 payload
   int color; // 0 = 用控件主题色
   int icon; // 图标索引，0 = 无
+  String role; // 仿真遥控的标准键位：up/down/left/right/ok/menu/back/home/vol+/-/ch+/-
+               // 空 = 自定义按键（排在遥控器底部的自定义区）
 
   RemoteButton({
     this.label = '',
     this.code = '',
     this.color = 0,
     this.icon = 0,
+    this.role = '',
   });
 
-  Map<String, dynamic> toJson() =>
-      {'label': label, 'code': code, 'color': color, 'icon': icon};
+  Map<String, dynamic> toJson() => {
+        'label': label,
+        'code': code,
+        'color': color,
+        'icon': icon,
+        'role': role,
+      };
 
   factory RemoteButton.fromJson(Map<String, dynamic> j) => RemoteButton(
         label: j['label'] ?? '',
         code: j['code'] ?? '',
         color: j['color'] ?? 0,
         icon: j['icon'] ?? 0,
+        role: j['role'] ?? '',
       );
 }
 
-/// 常用遥控按键（新建遥控器控件时默认给这一套，能直接看到效果）
+/// 仿真遥控的标准键位顺序（决定渲染布局）
+const List<String> kRemoteRoles = [
+  'vol-', 'vol+', // 音量行
+  'ch-', 'ch+', // 频道行
+  'up', 'down', 'left', 'right', 'ok', // 方向键十字
+  'menu', 'back', 'home', // 功能行
+];
+
+/// 标准键位的默认显示文字
+String remoteRoleLabel(String role) {
+  switch (role) {
+    case 'up':
+      return '上';
+    case 'down':
+      return '下';
+    case 'left':
+      return '左';
+    case 'right':
+      return '右';
+    case 'ok':
+      return '确定';
+    case 'menu':
+      return '菜单';
+    case 'back':
+      return '返回';
+    case 'home':
+      return '主页';
+    case 'vol+':
+      return '音量+';
+    case 'vol-':
+      return '音量-';
+    case 'ch+':
+      return '频道+';
+    case 'ch-':
+      return '频道-';
+    default:
+      return role;
+  }
+}
+
+bool isStandardRole(String r) => kRemoteRoles.contains(r);
+
+/// 常用遥控按键（新建遥控器控件时默认给这一套仿真布局，能直接看到效果）
+/// 前 12 个是标准键位（role 决定在仿真遥控上的位置），可随手改编码。
 List<RemoteButton> defaultRemoteButtons() => [
-      RemoteButton(label: '电源', code: 'NEC:0x20DF10EF', color: 0xFFEF5350),
-      RemoteButton(label: '音量+', code: 'NEC:0x20DF40BF'),
-      RemoteButton(label: '音量-', code: 'NEC:0x20DFC03F'),
-      RemoteButton(label: '静音', code: 'NEC:0x20DF906F'),
-      RemoteButton(label: '频道+', code: 'NEC:0x20DF00FF'),
-      RemoteButton(label: '频道-', code: 'NEC:0x20DF807F'),
-      RemoteButton(label: '上', code: 'NEC:0x20DF02FD'),
-      RemoteButton(label: '确定', code: 'NEC:0x20DF22DD', color: 0xFF26C6DA),
-      RemoteButton(label: '返回', code: 'NEC:0x20DF14EB'),
-      RemoteButton(label: '主页', code: 'NEC:0x20DFC23D'),
+      RemoteButton(role: 'vol-', label: '音量-', code: 'NEC:0x20DFC03F', color: 0xFFEF5350),
+      RemoteButton(role: 'vol+', label: '音量+', code: 'NEC:0x20DF40BF', color: 0xFFEF5350),
+      RemoteButton(role: 'ch-', label: '频道-', code: 'NEC:0x20DF807F'),
+      RemoteButton(role: 'ch+', label: '频道+', code: 'NEC:0x20DF00FF'),
+      RemoteButton(role: 'up', label: '上', code: 'NEC:0x20DF02FD'),
+      RemoteButton(role: 'down', label: '下', code: 'NEC:0x20DF827D'),
+      RemoteButton(role: 'left', label: '左', code: 'NEC:0x20DFE01F'),
+      RemoteButton(role: 'right', label: '右', code: 'NEC:0x20DF609F'),
+      RemoteButton(role: 'ok', label: '确定', code: 'NEC:0x20DF22DD', color: 0xFF26C6DA),
+      RemoteButton(role: 'menu', label: '菜单', code: 'NEC:0x20DFC23D'),
+      RemoteButton(role: 'back', label: '返回', code: 'NEC:0x20DF14EB'),
+      RemoteButton(role: 'home', label: '主页', code: 'NEC:0x20DFA25D'),
     ];
 
 /// 学习到的一条红外编码（本地库存）

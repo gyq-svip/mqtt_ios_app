@@ -222,6 +222,21 @@ PanelWidget sampleWidget(PanelWidgetType t, String id) {
         span: 2,
         color: 0xFF26C6DA,
       );
+    case PanelWidgetType.irBtn:
+      return PanelWidget(
+        id: id,
+        type: t,
+        title: '红外按钮',
+        // 点一下把 irCode 发到 ir/<节点>/cmd；长按去学习并把码写回 irCode
+        pubTopic: 'ir/living/cmd',
+        payload: '{"cmd":"send","code":"{code}"}',
+        irCode: '',
+        w: 104,
+        h: 76,
+        heightLevel: 2,
+        colSpan: 2,
+        color: 0xFF26C6DA,
+      );
   }
 }
 
@@ -258,5 +273,7 @@ String widgetHint(PanelWidgetType t) {
       return '日志 + 手动发布（原「调试」页功能都在这里）：可过滤、按时清理、直接发一条测试消息。';
     case PanelWidgetType.remote:
       return '红外遥控：按键网格，点一下把编码发到「发布主题」。先在「管理 → 红外学习」学编码，再来这里配按键。';
+    case PanelWidgetType.irBtn:
+      return '单个红外按钮：点一下发射已绑定的编码；长按进入学习，把遥控器对准接收头按一下即绑定。绑定/改码在编辑里也能做。';
   }
 }

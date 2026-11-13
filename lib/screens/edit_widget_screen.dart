@@ -45,7 +45,7 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
     'payloadOff', 'jsonPath', 'valueOn', 'unit', 'filter',
     'min', 'max', 'decimals', 'maxPoints', 'fontSize', 'titleSize',
     'w', 'h', 'joyIntervalMs', 'joyTopicX', 'joyTopicY',
-    'textOn', 'textOff', 'url', 'warnAt',
+    'textOn', 'textOff', 'url', 'warnAt', 'irCode',
     'dp0', 'dp1', 'dp2', 'dp3', 'dp4',
   ];
   late bool _free;
@@ -99,6 +99,7 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
       'textOff': w.textOff,
       'url': w.url,
       'warnAt': w.warnAt > 0 ? w.warnAt.toStringAsFixed(0) : '',
+      'irCode': w.irCode,
     };
     // 方向键：5 个键的内容拆开编辑
     final rawParts = w.payload.split('|');
@@ -166,6 +167,7 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
     w.textOff = ctl('textOff').text;
     w.url = ctl('url').text.trim();
     w.warnAt = double.tryParse(ctl('warnAt').text) ?? 0;
+    w.irCode = ctl('irCode').text.trim();
     if (w.type == PanelWidgetType.dpad) {
       w.payload = [
         for (int i = 0; i < 5; i++) ctl('dp$i').text.trim(),
@@ -231,7 +233,8 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
         t == PanelWidgetType.slider ||
         t == PanelWidgetType.joystick ||
         t == PanelWidgetType.dpad ||
-        t == PanelWidgetType.remote;
+        t == PanelWidgetType.remote ||
+        t == PanelWidgetType.irBtn;
     final usesJson = t == PanelWidgetType.switcher ||
         t == PanelWidgetType.value ||
         t == PanelWidgetType.chart ||
@@ -247,6 +250,7 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
     final isCamera = t == PanelWidgetType.camera;
     final isConsole = t == PanelWidgetType.console;
     final isSwitch = t == PanelWidgetType.switcher;
+    final isIrBtn = t == PanelWidgetType.irBtn;
     final isButton = t == PanelWidgetType.button;
     final isRemote = t == PanelWidgetType.remote;
 
@@ -863,6 +867,50 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
             Text(
               '按键可以自己加/改名/换色，编码从「管理 → 红外学习」学，或者直接粘贴 '
               'NEC:0x20DF10EF 这种字符串。点按键会按上面的模板发到「发布主题」。',
+              style: TextStyle(
+                  fontSize: 10,
+                  height: 1.5,
+                  color: cs.onSurface.withOpacity(0.55)),
+            ),
+          ],
+
+          // ---------------- 单个红外按钮 ----------------
+          if (isIrBtn) ...[
+            _section('红外按钮'),
+            _tf('irCode', '红外编码（点按钮时发送）',
+                hint: 'NEC:0x20DF10EF 或 RAW:9000,4500,...'),
+            Row(children: [
+              OutlinedButton.icon(
+                onPressed: () async {
+                  await Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                          builder: (_) => IrLearnScreen(
+                                onLearned: (c) {
+                                  w.irCode = c;
+                                  _c['irCode']!.text = c;
+                                  if (mounted) setState(() {});
+                                },
+                              )));
+                },
+                icon: const Icon(Icons.sensors, size: 16),
+                label: const Text('去学习编码'),
+              ),
+              const SizedBox(width: 8),
+              if (w.irCode.trim().isNotEmpty)
+                OutlinedButton.icon(
+                  onPressed: () {
+                    w.irCode = '';
+                    _c['irCode']!.text = '';
+                    setState(() {});
+                  },
+                  icon: const Icon(Icons.clear, size: 16),
+                  label: const Text('清除编码'),
+                ),
+            ]),
+            Text(
+              '点这个按钮会按「发布主题」+「发送模板」把上面的编码发出去；'
+              '面板上长按按钮也能直接学习。模板里 {code} 会被本编码替换。',
               style: TextStyle(
                   fontSize: 10,
                   height: 1.5,
