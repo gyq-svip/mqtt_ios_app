@@ -84,8 +84,13 @@ class RemoteBody extends StatelessWidget {
               : () => store.irLearnMode
                   ? _learn(context, b)   // 学习模式开：点一下就是学习
                   : _send(context, b),
-          // ★ 长按按键直接学习：学到编码自动绑定到这个键
-          onLongPress: store.editing ? null : () => _learn(context, b),
+          // 学习模式关时，长按 = 「长按发射」（模拟按住遥控器不放）；
+          // 学习模式开时，长按也走学习。卡片太矮（没有标题栏开关）时保留长按学习兜底。
+          onLongPress: store.editing
+              ? null
+              : () => (store.irLearnMode || !showTitle)
+                  ? _learn(context, b)
+                  : _sendHold(context, b),
           child: Container(
             height: height,
             alignment: Alignment.center,
@@ -246,7 +251,11 @@ class RemoteBody extends StatelessWidget {
                     final on = store.irLearnMode;
                     return Padding(
                       padding: const EdgeInsets.only(right: 5),
-                      child: InkWell(
+                      child: Tooltip(
+                        message: on
+                            ? '学习模式已开启：点按键=学习（3 分钟无操作自动关闭）'
+                            : '点此开启学习模式：开启后点任意按键即学习，长按变回「长按发射」',
+                        child: InkWell(
                         borderRadius: BorderRadius.circular(6),
                         onTap: store.editing
                             ? null
@@ -274,6 +283,7 @@ class RemoteBody extends StatelessWidget {
                                     : cs.onSurface.withOpacity(0.55)),
                           ),
                         ),
+                      ),
                       ),
                     );
                   },
@@ -328,7 +338,14 @@ class RemoteBody extends StatelessWidget {
     );
   }
 
-  void _send(BuildContext context, RemoteButton b) {
+  /// 轻点：发一帧
+  void _send(BuildContext context, RemoteButton b) => _sendWith(context, b, 0);
+
+  /// 长按：按 holdMs（未设置则默认 1.2 秒）连续发射，模拟按住不放
+  void _sendHold(BuildContext context, RemoteButton b) =>
+      _sendWith(context, b, b.holdMs > 0 ? b.holdMs : 1200);
+
+  void _sendWith(BuildContext context, RemoteButton b, int holdMs) {
     if (w.pubTopic.trim().isEmpty) {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
@@ -337,15 +354,15 @@ class RemoteBody extends StatelessWidget {
             content: Text('这个遥控还没填「发布主题」，先在编辑里填 ir/<节点>/cmd')));
       return;
     }
-    // 还没学编码：提示去长按学习，避免发出空内容
+    // 还没学编码：提示去开「学习」开关，避免发出空内容
     if (b.code.trim().isEmpty) {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(SnackBar(
-            duration: const Duration(milliseconds: 2000),
+            duration: const Duration(milliseconds: 2100),
             content: Text(
                 '「${b.label.isEmpty ? remoteRoleLabel(b.role) : b.label}」还没学编码：'
-                '长按这个键 → 遥控器对准接收头按一下 即可学习并绑定')));
+                '点标题栏的「学习」开关，再点这个键即可学习')));
       return;
     }
     store.haptic();
@@ -355,9 +372,12 @@ class RemoteBody extends StatelessWidget {
     var body = tpl
         .replaceAll('{code}', _escape(b.code))
         .replaceAll('{label}', _escape(b.label));
-    body = applyHold(body, b.holdMs);   // 长按：仅对设置了 holdMs 的按键生效
+    if (holdMs > 0) body = applyHold(body, holdMs);
     store.publish(w.pubTopic.trim(), body,
-        retain: w.retain, qos: w.qos, op: '${w.title} · ${b.label}', kind: '遥控');
+        retain: w.retain,
+        qos: w.qos,
+        op: '${w.title} · ${b.label}${holdMs > 0 ? ' (长按${holdMs}ms)' : ''}',
+        kind: '遥控');
   }
 
   /// 长按某个按键 → 进入学习 → 学到的编码直接绑定到这个键
@@ -371,6 +391,7 @@ class RemoteBody extends StatelessWidget {
       return;
     }
     final name = b.label.isEmpty ? remoteRoleLabel(b.role) : b.label;
+    store.bumpIrLearnActivity();   // 每学一个键，学习模式的空闲倒计时重新计时
     await Navigator.push(
       context,
       MaterialPageRoute(

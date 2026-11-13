@@ -87,6 +87,7 @@ class AppStore extends ChangeNotifier {
     _retryTimer?.cancel();
     _taskTimer?.cancel();
     _saveTimer?.cancel();
+    _learnModeTimer?.cancel();
     super.dispose();
   }
 
@@ -875,17 +876,144 @@ class AppStore extends ChangeNotifier {
   /// 红外"学习模式"开关（不持久化，重启后默认关闭）。
   /// 开启后面板上「点」任意遥控按键 = 进入学习（而不是发送），
   /// 这样可以把一整排键连续学完，不用每次长按或进编辑页。
+  /// 同时「长按」被释放出来用于「长按发射」，两件事不再打架。
   bool irLearnMode = false;
 
-  void toggleIrLearnMode() {
-    irLearnMode = !irLearnMode;
+  /// 学习模式空闲多久后自动关闭（防止误开忘记关）
+  static const int kLearnModeIdleSec = 180;
+  Timer? _learnModeTimer;
+
+  void toggleIrLearnMode() => setIrLearnMode(!irLearnMode);
+
+  void setIrLearnMode(bool v) {
+    if (irLearnMode == v) {
+      if (v) _restartLearnTimer();
+      return;
+    }
+    irLearnMode = v;
+    if (v) {
+      _restartLearnTimer();
+    } else {
+      _learnModeTimer?.cancel();
+      _learnModeTimer = null;
+    }
     notifyListeners();
   }
 
-  void setIrLearnMode(bool v) {
-    if (irLearnMode == v) return;
-    irLearnMode = v;
-    notifyListeners();
+  /// 每学到一个键都调用一次，把"空闲自动关闭"的倒计时重新推后
+  void bumpIrLearnActivity() {
+    if (irLearnMode) _restartLearnTimer();
+  }
+
+  void _restartLearnTimer() {
+    _learnModeTimer?.cancel();
+    _learnModeTimer = Timer(const Duration(seconds: kLearnModeIdleSec), () {
+      _learnModeTimer = null;
+      if (!irLearnMode) return;
+      irLearnMode = false;
+      notifyListeners();
+    });
+  }
+
+  // ---------------- 红外配置备份 / 恢复 ----------------
+
+  /// 导出：红外库 + 每个遥控控件的按键绑定，返回一段 JSON 文本
+  String exportIrBackup() {
+    final data = {
+      'app': 'mqtt_ir_panel',
+      'v': 1,
+      'ts': DateTime.now().millisecondsSinceEpoch,
+      'irNode': irNode,
+      'codes': irCodes.map((e) => e.toJson()).toList(),
+      'widgets': [
+        for (final p in pages)
+          for (final w in p.widgets)
+            if (w.type == PanelWidgetType.remote || w.type == PanelWidgetType.irBtn)
+              {
+                'page': p.name,
+                'type': w.type.name,
+                'title': w.title,
+                'irCode': w.irCode,
+                'irHoldMs': w.irHoldMs,
+                'buttons': [
+                  for (final b in w.remoteButtons)
+                    {
+                      'role': b.role,
+                      'label': b.label,
+                      'code': b.code,
+                      'holdMs': b.holdMs,
+                    }
+                ],
+              }
+      ],
+    };
+    return const JsonEncoder.withIndent('  ').convert(data);
+  }
+
+  /// 从备份文本恢复。返回恢复成功的条目数。
+  /// 策略：只补"空着的"编码，不覆盖你现有已学好的内容（避免误操作把新学的冲掉）。
+  /// [overwrite] 为 true 时改为强制覆盖。
+  int importIrBackup(String text, {bool overwrite = false}) {
+    final j = jsonDecode(text);
+    if (j is! Map) throw const FormatException('不是有效的备份内容');
+    int n = 0;
+
+    // 1) 红外库
+    for (final e in (j['codes'] as List? ?? const [])) {
+      if (e is! Map) continue;
+      final c = IrCode.fromJson(Map<String, dynamic>.from(e));
+      if (c.code.trim().isEmpty) continue;
+      final same = irCodes.where((x) => x.code == c.code).toList();
+      if (same.isNotEmpty) {
+        if (overwrite && c.name.isNotEmpty) same.first.name = c.name;
+        continue;
+      }
+      irCodes.add(c);
+      n++;
+    }
+
+    // 2) 遥控控件按键绑定（按 type + title 匹配现有控件）
+    for (final r in (j['widgets'] as List? ?? const [])) {
+      if (r is! Map) continue;
+      final type = (r['type'] ?? '').toString();
+      final title = (r['title'] ?? '').toString();
+      final irCode = (r['irCode'] ?? '').toString();
+      final irHold = (r['irHoldMs'] as num?)?.toInt() ?? 0;
+      final buttons = (r['buttons'] as List? ?? const []);
+      for (final p in pages) {
+        for (final w in p.widgets) {
+          if (w.title != title || w.type.name != type) continue;
+          if (type == PanelWidgetType.irBtn.name && irCode.isNotEmpty) {
+            if (overwrite || w.irCode.trim().isEmpty) {
+              w.irCode = irCode;
+              if (irHold > 0) w.irHoldMs = irHold;
+              n++;
+            }
+          }
+          for (final bb in buttons) {
+            if (bb is! Map) continue;
+            final role = (bb['role'] ?? '').toString();
+            final code = (bb['code'] ?? '').toString();
+            final hold = (bb['holdMs'] as num?)?.toInt() ?? 0;
+            if (code.isEmpty) continue;
+            for (final b in w.remoteButtons) {
+              if (b.role != role) continue;
+              if (overwrite || b.code.trim().isEmpty) {
+                b.code = code;
+                if (hold > 0) b.holdMs = hold;
+                n++;
+              }
+            }
+          }
+        }
+      }
+    }
+
+    if (n > 0) {
+      save();
+      notifyListeners();
+    }
+    return n;
   }
 
   void _onStatus(bool c) {

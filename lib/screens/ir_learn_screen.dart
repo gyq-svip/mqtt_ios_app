@@ -10,6 +10,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 
 import '../app_store.dart';
@@ -98,6 +99,63 @@ class _IrLearnScreenState extends State<IrLearnScreen> {
       if (j is Map && j['code'] != null) return j['code'].toString();
     } catch (_) {}
     return raw.trim();
+  }
+
+  /// 备份：把红外库 + 所有遥控键的绑定导出到剪贴板（粘到微信/备忘录就能存）
+  Future<void> _backup(AppStore store) async {
+    final text = store.exportIrBackup();
+    await Clipboard.setData(ClipboardData(text: text));
+    if (!mounted) return;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('已备份到剪贴板'),
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('共 ${store.irCodes.length} 条编码 + 遥控键绑定，'
+                  '已复制（${text.length} 字符）。'),
+              const SizedBox(height: 8),
+              const Text('请粘贴到微信「文件传输助手」/ 备忘录 / 文本文件保存。\n'
+                  '将来换手机或重装 App，把这段文本复制回来点「恢复」即可。',
+                  style: TextStyle(fontSize: 12)),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx), child: const Text('知道了')),
+        ],
+      ),
+    );
+  }
+
+  /// 恢复：从剪贴板读备份文本，补回缺失的编码与按键绑定
+  Future<void> _restore(AppStore store) async {
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = data?.text?.trim() ?? '';
+    if (text.isEmpty) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('剪贴板是空的：先把备份文本复制进来再点「恢复」')));
+      return;
+    }
+    int n;
+    try {
+      n = store.importIrBackup(text);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text('恢复失败：内容不是有效备份（$e）')));
+      return;
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(n > 0
+            ? '已恢复 $n 项（只补空缺，不覆盖你现有已学的编码）'
+            : '没有需要恢复的内容（现有编码都已存在）')));
   }
 
   void _startLearn() {
@@ -420,6 +478,27 @@ class _IrLearnScreenState extends State<IrLearnScreen> {
                     fontSize: 9.5, color: cs.onSurface.withOpacity(0.45))),
           ]),
           const SizedBox(height: 6),
+          // ---- 备份 / 恢复（辛辛苦苦学的键别丢了）----
+          Row(children: [
+            OutlinedButton.icon(
+              onPressed: () => _backup(store),
+              icon: const Icon(Icons.save_alt, size: 15),
+              label: const Text('备份', style: TextStyle(fontSize: 11)),
+            ),
+            const SizedBox(width: 8),
+            OutlinedButton.icon(
+              onPressed: () => _restore(store),
+              icon: const Icon(Icons.settings_backup_restore, size: 15),
+              label: const Text('恢复', style: TextStyle(fontSize: 11)),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text('备份包含红外库 + 各遥控键的绑定',
+                  style: TextStyle(
+                      fontSize: 9, color: cs.onSurface.withOpacity(0.45))),
+            ),
+          ]),
+          const SizedBox(height: 8),
           if (store.irCodes.isEmpty)
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 22),
