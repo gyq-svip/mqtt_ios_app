@@ -79,7 +79,11 @@ class RemoteBody extends StatelessWidget {
           borderRadius: round
               ? BorderRadius.circular(40)
               : BorderRadius.circular(10),
-          onTap: store.editing ? null : () => _send(context, b),
+          onTap: store.editing
+              ? null
+              : () => store.irLearnMode
+                  ? _learn(context, b)   // 学习模式开：点一下就是学习
+                  : _send(context, b),
           // ★ 长按按键直接学习：学到编码自动绑定到这个键
           onLongPress: store.editing ? null : () => _learn(context, b),
           child: Container(
@@ -235,6 +239,45 @@ class RemoteBody extends StatelessWidget {
                         color: accent),
                   ),
                 ),
+                // 学习模式开关：开 → 点任意按键即学习（连续学一整排）
+                ListenableBuilder(
+                  listenable: store,
+                  builder: (ctx, _) {
+                    final on = store.irLearnMode;
+                    return Padding(
+                      padding: const EdgeInsets.only(right: 5),
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(6),
+                        onTap: store.editing
+                            ? null
+                            : () => store.toggleIrLearnMode(),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 5, vertical: 1.5),
+                          decoration: BoxDecoration(
+                            color: on ? accent.withOpacity(0.20) : null,
+                            border: Border.all(
+                                color: on
+                                    ? accent
+                                    : cs.onSurface.withOpacity(0.32)),
+                            borderRadius: BorderRadius.circular(6),
+                          ),
+                          child: Text(
+                            on ? '学习●开' : '学习',
+                            style: TextStyle(
+                                fontSize: 8.5,
+                                height: 1.15,
+                                fontWeight:
+                                    on ? FontWeight.w700 : FontWeight.w500,
+                                color: on
+                                    ? accent
+                                    : cs.onSurface.withOpacity(0.55)),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
                 Text('$total 键',
                     style: TextStyle(
                         fontSize: 8.5,
@@ -332,6 +375,7 @@ class RemoteBody extends StatelessWidget {
       context,
       MaterialPageRoute(
         builder: (_) => IrLearnScreen(
+          autoStart: true,   // 打开即开始学习，省掉再点一次按钮
           onLearned: (c) {
             b.code = c;
             store.applyWidgetChange();
@@ -402,6 +446,7 @@ class IrButtonBody extends StatelessWidget {
       context,
       MaterialPageRoute(
         builder: (_) => IrLearnScreen(
+          autoStart: true,
           onLearned: (c) {
             w.irCode = c;
             store.applyWidgetChange();

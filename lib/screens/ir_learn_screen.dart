@@ -19,7 +19,10 @@ class IrLearnScreen extends StatefulWidget {
   /// 非空时：学完不弹起名/入库，直接把编码回传给调用方（单个红外按钮用它绑定码）
   final void Function(String code)? onLearned;
 
-  const IrLearnScreen({super.key, this.onLearned});
+  /// true = 打开这个页面就自动开始学习（面板上点按键学习时用它，省掉再点一次「开始学习」）
+  final bool autoStart;
+
+  const IrLearnScreen({super.key, this.onLearned, this.autoStart = false});
 
   @override
   State<IrLearnScreen> createState() => _IrLearnScreenState();
@@ -31,6 +34,7 @@ class _IrLearnScreenState extends State<IrLearnScreen> {
   bool _learning = false;
   int _left = 0;
   Timer? _tick;
+  bool _autoStarted = false;
   /// 上次处理过的消息序号。用序号而不是内容判断"是否来了新消息"，
   /// 否则同一个按键重复学习时内容完全一样，会被当成没有新消息而不弹窗。
   int _lastSeq = 0;
@@ -50,6 +54,13 @@ class _IrLearnScreenState extends State<IrLearnScreen> {
       _store = s;
       s.addListener(_onStore);
       if (_node.text.isEmpty) _node.text = s.irNode;
+    }
+    // 自动开始：等首帧渲染完再触发，避免在 build 期间 setState
+    if (widget.autoStart && !_autoStarted) {
+      _autoStarted = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && !_learning) _startLearn();
+      });
     }
   }
 

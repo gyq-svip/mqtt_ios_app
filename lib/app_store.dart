@@ -872,6 +872,22 @@ class AppStore extends ChangeNotifier {
     irCommand('{"cmd":"learn","timeout":$seconds}', op: '开始学习红外码');
   }
 
+  /// 红外"学习模式"开关（不持久化，重启后默认关闭）。
+  /// 开启后面板上「点」任意遥控按键 = 进入学习（而不是发送），
+  /// 这样可以把一整排键连续学完，不用每次长按或进编辑页。
+  bool irLearnMode = false;
+
+  void toggleIrLearnMode() {
+    irLearnMode = !irLearnMode;
+    notifyListeners();
+  }
+
+  void setIrLearnMode(bool v) {
+    if (irLearnMode == v) return;
+    irLearnMode = v;
+    notifyListeners();
+  }
+
   void _onStatus(bool c) {
     connected = c;
     status = c ? '已连接' : '未连接';
