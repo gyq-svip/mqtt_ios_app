@@ -206,7 +206,7 @@ class _RemoteEditScreenState extends State<RemoteEditScreen> {
         .length;
     final customRows = (customCount / _cols).ceil();
     double need = 20.0;
-    if (hasStandard) need += 39 + 39 + 140 + 39; // 音量 + 频道 + 方向键 + 功能
+    if (hasStandard) need += 30 + 8 + 39 + 39 + 140 + 39 + 8 + 120; // 电源+音量+频道+方向+功能+数字键
     need += customRows * 37.0;
     need += 14;
     if (w.h < need) w.h = need;
@@ -253,10 +253,35 @@ class _RemoteEditScreenState extends State<RemoteEditScreen> {
           Text(
             '编码支持：NEC:0x20DF10EF、RAW:9000,4500,... 或任意自定义内容。'
             '点按键时按控件的「发送模板」发出去（默认 {"cmd":"send","code":"{code}"}）。\n'
-            '前 12 个标准键位（音量±/频道±/上下左右/确定/菜单/返回/主页）会自动排成仿真遥控布局；'
-            '其它键点「加一个按键」添加，会排在底部「自定义」区（右侧「每行按键数」只影响自定义区）。',
+            '前 24 个标准键位（电视电源/机顶盒电源/音量±/频道±/上下左右/确定/菜单/返回/主页/数字0-9）会自动排成仿真遥控布局；'
+            '其它键点「加一个按键」添加，会排在底部「自定义」区（右侧「每行按键数」只影响自定义区）。\n'
+            '★ 最省事的学法：保存后回面板，直接「长按」某个按键 → 遥控器对准接收头按一下，'
+            '学到的编码会自动绑定到这个键并保存。',
             style: TextStyle(
                 fontSize: 10, height: 1.5, color: cs.onSurface.withOpacity(0.55)),
+          ),
+          const SizedBox(height: 8),
+          OutlinedButton.icon(
+            onPressed: () {
+              // 只清编码、保留键位/名字/颜色，方便重新逐个学习
+              final hasAny = _btns.any((b) => b.code.text.trim().isNotEmpty);
+              if (!hasAny) {
+                ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                    duration: Duration(milliseconds: 1400),
+                    content: Text('所有按键都还没有编码')));
+                return;
+              }
+              setState(() {
+                for (final b in _btns) {
+                  b.code.text = '';
+                }
+              });
+              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                  duration: Duration(milliseconds: 1600),
+                  content: Text('已清空全部编码（键位和名字保留），记得点「保存」')));
+            },
+            icon: const Icon(Icons.cleaning_services, size: 16),
+            label: const Text('清空全部编码（重新学习）'),
           ),
           const SizedBox(height: 10),
           for (int i = 0; i < _btns.length; i++) _row(i),

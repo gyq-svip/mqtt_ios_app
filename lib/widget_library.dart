@@ -272,7 +272,7 @@ String widgetHint(PanelWidgetType t) {
     case PanelWidgetType.console:
       return '日志 + 手动发布（原「调试」页功能都在这里）：可过滤、按时清理、直接发一条测试消息。';
     case PanelWidgetType.remote:
-      return '红外遥控：按键网格，点一下把编码发到「发布主题」。先在「管理 → 红外学习」学编码，再来这里配按键。';
+      return '红外遥控：按键网格。点一下发射该键已学的编码；**长按任意按键**直接进入学习，遥控器对准接收头按一下即绑定（灰色 = 还没学）。';
     case PanelWidgetType.irBtn:
       return '单个红外按钮：点一下发射已绑定的编码；长按进入学习，把遥控器对准接收头按一下即绑定。绑定/改码在编辑里也能做。';
   }

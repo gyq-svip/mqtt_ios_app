@@ -63,7 +63,11 @@ class RemoteBody extends StatelessWidget {
     Widget k(RemoteButton? b, {bool round = false, double height = 34}) {
       if (b == null) return const SizedBox.shrink();
       final dark = Theme.of(context).brightness == Brightness.dark;
-      final c = b.color != 0 ? Color(b.color) : accent;
+      final bound = b.code.trim().isNotEmpty;   // 是否已绑定红外编码
+      // 未绑定的键用灰色，一眼看出"这个键还没学"
+      final c = b.color != 0
+          ? Color(b.color)
+          : (bound ? accent : cs.onSurface.withOpacity(0.38));
       final fs = round ? 13.0 : 11.0;
       final name = b.label.isEmpty ? remoteRoleLabel(b.role) : b.label;
       return Material(
@@ -76,6 +80,8 @@ class RemoteBody extends StatelessWidget {
               ? BorderRadius.circular(40)
               : BorderRadius.circular(10),
           onTap: store.editing ? null : () => _send(context, b),
+          // ★ 长按按键直接学习：学到编码自动绑定到这个键
+          onLongPress: store.editing ? null : () => _learn(context, b),
           child: Container(
             height: height,
             alignment: Alignment.center,
@@ -83,7 +89,9 @@ class RemoteBody extends StatelessWidget {
             decoration: BoxDecoration(
               shape: round ? BoxShape.circle : BoxShape.rectangle,
               borderRadius: round ? null : BorderRadius.circular(10),
-              border: Border.all(color: c.withOpacity(round ? 0.5 : 0.42)),
+              border: Border.all(
+                  color: c.withOpacity(round ? 0.5 : 0.42),
+                  width: bound ? 1 : 1.4),
             ),
             child: Text(
               name,
@@ -140,6 +148,38 @@ class RemoteBody extends StatelessWidget {
             Expanded(child: k(byRole['home'])),
           ],
         );
+
+    // 数字键：3 列 × 4 行（123/456/789/ 0 ）；一个都没有就不显示
+    Widget numberPad() {
+      const rows = [
+        ['num1', 'num2', 'num3'],
+        ['num4', 'num5', 'num6'],
+        ['num7', 'num8', 'num9'],
+        ['', 'num0', ''],
+      ];
+      final any = rows.any(
+          (r) => r.any((x) => x.isNotEmpty && byRole[x] != null));
+      if (!any) return const SizedBox.shrink();
+      return Column(
+        children: [
+          for (int r = 0; r < rows.length; r++) ...[
+            if (r > 0) const SizedBox(height: 4),
+            Row(
+              children: [
+                for (int c = 0; c < 3; c++) ...[
+                  if (c > 0) const SizedBox(width: _gap),
+                  Expanded(
+                    child: rows[r][c].isEmpty
+                        ? const SizedBox.shrink()
+                        : k(byRole[rows[r][c]], height: 26),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ],
+      );
+    }
 
     // 自定义键网格（底部）
     Widget customArea() {
@@ -208,6 +248,24 @@ class RemoteBody extends StatelessWidget {
               physics: const ClampingScrollPhysics(),
               child: Column(
                 children: [
+                  // 电源行：电视电源 + 机顶盒电源（有哪个就显示哪个）
+                  if (byRole['power'] != null || byRole['power2'] != null) ...[
+                    if (byRole['power'] != null && byRole['power2'] != null)
+                      Row(children: [
+                        Expanded(child: k(byRole['power'], height: 30)),
+                        const SizedBox(width: _gap),
+                        Expanded(child: k(byRole['power2'], height: 30)),
+                      ])
+                    else
+                      Row(children: [
+                        SizedBox(
+                            width: 96,
+                            child: k(byRole['power'] ?? byRole['power2'],
+                                height: 30)),
+                        const Spacer(),
+                      ]),
+                    const SizedBox(height: 8),
+                  ],
                   pair('vol-', 'vol+'),
                   const SizedBox(height: _gap),
                   pair('ch-', 'ch+'),
@@ -215,6 +273,8 @@ class RemoteBody extends StatelessWidget {
                   dpad(),
                   const SizedBox(height: 8),
                   funcRow(),
+                  const SizedBox(height: 8),
+                  numberPad(),
                   customArea(),
                 ],
               ),
@@ -234,6 +294,17 @@ class RemoteBody extends StatelessWidget {
             content: Text('这个遥控还没填「发布主题」，先在编辑里填 ir/<节点>/cmd')));
       return;
     }
+    // 还没学编码：提示去长按学习，避免发出空内容
+    if (b.code.trim().isEmpty) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+            duration: const Duration(milliseconds: 2000),
+            content: Text(
+                '「${b.label.isEmpty ? remoteRoleLabel(b.role) : b.label}」还没学编码：'
+                '长按这个键 → 遥控器对准接收头按一下 即可学习并绑定')));
+      return;
+    }
     store.haptic();
     final tpl = w.payload.trim().isEmpty
         ? '{"cmd":"send","code":"{code}"}'
@@ -244,6 +315,37 @@ class RemoteBody extends StatelessWidget {
     body = applyHold(body, b.holdMs);   // 长按：仅对设置了 holdMs 的按键生效
     store.publish(w.pubTopic.trim(), body,
         retain: w.retain, qos: w.qos, op: '${w.title} · ${b.label}', kind: '遥控');
+  }
+
+  /// 长按某个按键 → 进入学习 → 学到的编码直接绑定到这个键
+  Future<void> _learn(BuildContext context, RemoteButton b) async {
+    if (w.pubTopic.trim().isEmpty) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(const SnackBar(
+            duration: Duration(milliseconds: 1600),
+            content: Text('先在编辑里填「发布主题」ir/<节点>/cmd，再学习')));
+      return;
+    }
+    final name = b.label.isEmpty ? remoteRoleLabel(b.role) : b.label;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => IrLearnScreen(
+          onLearned: (c) {
+            b.code = c;
+            store.applyWidgetChange();
+          },
+        ),
+      ),
+    );
+    if (context.mounted) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(
+            duration: const Duration(milliseconds: 1600),
+            content: Text('「$name」已绑定：${b.code.isEmpty ? '（未学到）' : b.code}')));
+    }
   }
 
   static String _escape(String s) =>

@@ -850,15 +850,43 @@ class RemoteButton {
 
 /// 仿真遥控的标准键位顺序（决定渲染布局）
 const List<String> kRemoteRoles = [
+  'power', 'power2', // 电源（电视 / 机顶盒），并排一行
   'vol-', 'vol+', // 音量行
   'ch-', 'ch+', // 频道行
   'up', 'down', 'left', 'right', 'ok', // 方向键十字
   'menu', 'back', 'home', // 功能行
+  // 数字键 0-9（3 列 × 4 行）
+  'num1', 'num2', 'num3', 'num4', 'num5',
+  'num6', 'num7', 'num8', 'num9', 'num0',
 ];
 
 /// 标准键位的默认显示文字
 String remoteRoleLabel(String role) {
   switch (role) {
+    case 'power':
+      return '电视电源';
+    case 'power2':
+      return '机顶盒电源';
+    case 'num0':
+      return '0';
+    case 'num1':
+      return '1';
+    case 'num2':
+      return '2';
+    case 'num3':
+      return '3';
+    case 'num4':
+      return '4';
+    case 'num5':
+      return '5';
+    case 'num6':
+      return '6';
+    case 'num7':
+      return '7';
+    case 'num8':
+      return '8';
+    case 'num9':
+      return '9';
     case 'up':
       return '上';
     case 'down':
@@ -892,19 +920,35 @@ bool isStandardRole(String r) => kRemoteRoles.contains(r);
 
 /// 常用遥控按键（新建遥控器控件时默认给这一套仿真布局，能直接看到效果）
 /// 前 12 个是标准键位（role 决定在仿真遥控上的位置），可随手改编码。
+/// 遥控器默认键位。
+/// 注意：**不再预置任何真实红外编码**（以前写死的是三星电视的码，对别的设备完全没用，
+/// 按下去发的是错的）。code 留空 = 未绑定，面板上长按该按键即可学习并自动绑定。
 List<RemoteButton> defaultRemoteButtons() => [
-      RemoteButton(role: 'vol-', label: '音量-', code: 'NEC:0x20DFC03F', color: 0xFFEF5350),
-      RemoteButton(role: 'vol+', label: '音量+', code: 'NEC:0x20DF40BF', color: 0xFFEF5350),
-      RemoteButton(role: 'ch-', label: '频道-', code: 'NEC:0x20DF807F'),
-      RemoteButton(role: 'ch+', label: '频道+', code: 'NEC:0x20DF00FF'),
-      RemoteButton(role: 'up', label: '上', code: 'NEC:0x20DF02FD'),
-      RemoteButton(role: 'down', label: '下', code: 'NEC:0x20DF827D'),
-      RemoteButton(role: 'left', label: '左', code: 'NEC:0x20DFE01F'),
-      RemoteButton(role: 'right', label: '右', code: 'NEC:0x20DF609F'),
-      RemoteButton(role: 'ok', label: '确定', code: 'NEC:0x20DF22DD', color: 0xFF26C6DA),
-      RemoteButton(role: 'menu', label: '菜单', code: 'NEC:0x20DFC23D'),
-      RemoteButton(role: 'back', label: '返回', code: 'NEC:0x20DF14EB'),
-      RemoteButton(role: 'home', label: '主页', code: 'NEC:0x20DFA25D'),
+      RemoteButton(role: 'power', label: '电视电源', color: 0xFFE53935),
+      RemoteButton(role: 'power2', label: '机顶盒电源', color: 0xFFFB8C00),
+      RemoteButton(role: 'vol-', label: '音量-', color: 0xFFEF5350),
+      RemoteButton(role: 'vol+', label: '音量+', color: 0xFFEF5350),
+      RemoteButton(role: 'ch-', label: '频道-'),
+      RemoteButton(role: 'ch+', label: '频道+'),
+      RemoteButton(role: 'up', label: '上'),
+      RemoteButton(role: 'down', label: '下'),
+      RemoteButton(role: 'left', label: '左'),
+      RemoteButton(role: 'right', label: '右'),
+      RemoteButton(role: 'ok', label: '确定', color: 0xFF26C6DA),
+      RemoteButton(role: 'menu', label: '菜单'),
+      RemoteButton(role: 'back', label: '返回'),
+      RemoteButton(role: 'home', label: '主页'),
+      // 数字键
+      RemoteButton(role: 'num1', label: '1'),
+      RemoteButton(role: 'num2', label: '2'),
+      RemoteButton(role: 'num3', label: '3'),
+      RemoteButton(role: 'num4', label: '4'),
+      RemoteButton(role: 'num5', label: '5'),
+      RemoteButton(role: 'num6', label: '6'),
+      RemoteButton(role: 'num7', label: '7'),
+      RemoteButton(role: 'num8', label: '8'),
+      RemoteButton(role: 'num9', label: '9'),
+      RemoteButton(role: 'num0', label: '0'),
     ];
 
 /// 学习到的一条红外编码（本地库存）
