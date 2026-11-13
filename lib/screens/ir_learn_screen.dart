@@ -89,6 +89,9 @@ class _IrLearnScreenState extends State<IrLearnScreen> {
     final node = _node.text.trim();
     if (node.isEmpty) return;
     _store?.setIrNode(node);
+    // ★ 关键修复：学习前必须先订阅 <node>/code，否则节点发回的编码 App 收不到
+    _store?.subscribeTopic(_codeTopic);
+    _store?.subscribeTopic('${node.trim()}/state');
     _lastCode = _store?.latest[_codeTopic] ?? '';
     setState(() {
       _learning = true;

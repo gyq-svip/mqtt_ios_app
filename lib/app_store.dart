@@ -649,6 +649,12 @@ class AppStore extends ChangeNotifier {
         if (w.type == PanelWidgetType.console) s.add('#');
       }
     }
+    // ★ 红外节点固定主题：编码回报 + 阶段播报 + 状态。
+    //   之前漏了这两个，导致「学习」时节点把编码发回来 App 收不到、不会自动保存。
+    final node = irNode.trim().isEmpty ? 'ir/living' : irNode.trim();
+    s.add('$node/code');
+    s.add('$node/status');
+    s.add('$node/state');
     return s;
   }
 
@@ -854,6 +860,10 @@ class AppStore extends ChangeNotifier {
 
   /// 让节点进入学习模式（协议：{"cmd":"learn","timeout":20}）
   void irLearnStart({int seconds = 20}) {
+    final node = irNode.trim().isEmpty ? 'ir/living' : irNode.trim();
+    // ★ 关键：学习前必须先订阅 <node>/code，否则节点发回的编码 App 收不到、也就不会自动保存
+    subscribeTopic('$node/code');
+    subscribeTopic('$node/status');
     irCommand('{"cmd":"learn","timeout":$seconds}', op: '开始学习红外码');
   }
 
