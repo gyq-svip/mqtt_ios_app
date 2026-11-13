@@ -7,6 +7,23 @@ import '../app_store.dart';
 import '../models.dart';
 import '../screens/ir_learn_screen.dart';
 
+/// 把「长按时长」写进发送报文：
+/// - 模板里写了 {hold} → 直接替换（0 也替换成 0）
+/// - 没写 {hold} 且 holdMs>0 → 在 JSON 末尾补 "hold":N
+/// - 都没写 → 原样返回（普通轻点，固件只发 1 帧）
+String applyHold(String body, int holdMs) {
+  if (body.contains('{hold}')) {
+    return body.replaceAll('{hold}', holdMs > 0 ? '$holdMs' : '0');
+  }
+  if (holdMs <= 0) return body;
+  final t = body.trimRight();
+  if (t.endsWith('}')) {
+    final i = t.lastIndexOf('}');
+    return '${t.substring(0, i)},"hold":$holdMs}';
+  }
+  return body;
+}
+
 class RemoteBody extends StatelessWidget {
   final PanelWidget w;
   final AppStore store;
@@ -221,9 +238,10 @@ class RemoteBody extends StatelessWidget {
     final tpl = w.payload.trim().isEmpty
         ? '{"cmd":"send","code":"{code}"}'
         : w.payload;
-    final body = tpl
+    var body = tpl
         .replaceAll('{code}', _escape(b.code))
         .replaceAll('{label}', _escape(b.label));
+    body = applyHold(body, b.holdMs);   // 长按：仅对设置了 holdMs 的按键生效
     store.publish(w.pubTopic.trim(), body,
         retain: w.retain, qos: w.qos, op: '${w.title} · ${b.label}', kind: '遥控');
   }
@@ -271,7 +289,8 @@ class IrButtonBody extends StatelessWidget {
     final tpl = w.payload.trim().isEmpty
         ? '{"cmd":"send","code":"{code}"}'
         : w.payload;
-    final body = tpl.replaceAll('{code}', _escape(w.irCode.trim()));
+    var body = tpl.replaceAll('{code}', _escape(w.irCode.trim()));
+    body = applyHold(body, w.irHoldMs);   // 长按：仅当这个按钮设置了长按时长
     store.publish(w.pubTopic.trim(), body,
         retain: w.retain, qos: w.qos, op: '${w.title}（红外）', kind: '遥控');
   }

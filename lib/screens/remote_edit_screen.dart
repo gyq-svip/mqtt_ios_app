@@ -8,25 +8,34 @@ import '../models.dart';
 class _BtnEdit {
   final TextEditingController label;
   final TextEditingController code;
+  final TextEditingController hold; // 长按毫秒，空/0 = 不支持长按
   int color;
+  int icon;
   String role; // 保留标准键位，编辑后仍能回到仿真布局
 
   _BtnEdit(RemoteButton b)
       : label = TextEditingController(text: b.label),
         code = TextEditingController(text: b.code),
+        hold = TextEditingController(text: b.holdMs > 0 ? '${b.holdMs}' : ''),
         color = b.color,
+        icon = b.icon,
         role = b.role;
+
+  int get holdMs => int.tryParse(hold.text.trim()) ?? 0;
 
   RemoteButton toButton() => RemoteButton(
         label: label.text.trim(),
         code: code.text.trim(),
         color: color,
+        icon: icon,
         role: role,
+        holdMs: holdMs,
       );
 
   void dispose() {
     label.dispose();
     code.dispose();
+    hold.dispose();
   }
 }
 
@@ -362,6 +371,22 @@ class _RemoteEditScreenState extends State<RemoteEditScreen> {
               decoration: const InputDecoration(
                 labelText: '红外编码 / 自定义内容',
                 hintText: 'NEC:0x20DF10EF',
+                isDense: true,
+                contentPadding:
+                    EdgeInsets.symmetric(horizontal: 8, vertical: 8),
+                border: OutlineInputBorder(),
+              ),
+            ),
+            const SizedBox(height: 6),
+            TextField(
+              controller: b.hold,
+              keyboardType: TextInputType.number,
+              style: const TextStyle(fontSize: 11),
+              decoration: const InputDecoration(
+                labelText: '长按时长（毫秒，留空=不支持长按）',
+                hintText: '如 2000；投影仪开机这类要长按的键才填',
+                helperText: '留空/0 = 普通轻点，只发 1 帧；2000 ≈ 按住 2 秒',
+                helperMaxLines: 2,
                 isDense: true,
                 contentPadding:
                     EdgeInsets.symmetric(horizontal: 8, vertical: 8),

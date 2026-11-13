@@ -391,6 +391,9 @@ class PanelWidget {
 
   // 单个红外按钮：固定的发射码（点一下发，长按去学习）
   String irCode;
+  // 单个红外按钮的「长按发射」时长（毫秒）。0 = 不支持长按（只发 1 帧）。
+  // 只有需要长按才响应的设备（如投影仪电源）才设置，避免音量类按键被误连发。
+  int irHoldMs;
 
   // 摇杆
   bool joySendContinuous; // 拖动持续发送，否则松手才发
@@ -446,6 +449,7 @@ class PanelWidget {
     List<RemoteButton>? remoteButtons,
     this.remoteCols = 3,
     this.irCode = '',
+    this.irHoldMs = 0,
     this.joySendContinuous = true,
     this.joyIntervalMs = 120,
     this.joyReturnCenter = true,
@@ -503,6 +507,7 @@ class PanelWidget {
         'remoteButtons': remoteButtons.map((e) => e.toJson()).toList(),
         'remoteCols': remoteCols,
         'irCode': irCode,
+        'irHoldMs': irHoldMs,
         'joySendContinuous': joySendContinuous,
         'joyIntervalMs': joyIntervalMs,
         'joyReturnCenter': joyReturnCenter,
@@ -566,6 +571,7 @@ class PanelWidget {
             .toList(),
         remoteCols: j['remoteCols'] ?? 3,
         irCode: j['irCode'] ?? '',
+        irHoldMs: j['irHoldMs'] ?? 0,
         joySendContinuous: j['joySendContinuous'] ?? true,
         joyIntervalMs: j['joyIntervalMs'] ?? 120,
         joyReturnCenter: j['joyReturnCenter'] ?? true,
@@ -809,6 +815,10 @@ class RemoteButton {
   int icon; // 图标索引，0 = 无
   String role; // 仿真遥控的标准键位：up/down/left/right/ok/menu/back/home/vol+/-/ch+/-
                // 空 = 自定义按键（排在遥控器底部的自定义区）
+  /// 「长按发射」时长（毫秒）。0 = 不支持长按，只发 1 帧（普通轻点）。
+  /// 只有需要长按才响应的键（如投影仪电源）才设置；音量/切换类保持 0，
+  /// 否则长按会变成连续按键，反而误操作。
+  int holdMs;
 
   RemoteButton({
     this.label = '',
@@ -816,6 +826,7 @@ class RemoteButton {
     this.color = 0,
     this.icon = 0,
     this.role = '',
+    this.holdMs = 0,
   });
 
   Map<String, dynamic> toJson() => {
@@ -824,6 +835,7 @@ class RemoteButton {
         'color': color,
         'icon': icon,
         'role': role,
+        'holdMs': holdMs,
       };
 
   factory RemoteButton.fromJson(Map<String, dynamic> j) => RemoteButton(
@@ -832,6 +844,7 @@ class RemoteButton {
         color: j['color'] ?? 0,
         icon: j['icon'] ?? 0,
         role: j['role'] ?? '',
+        holdMs: j['holdMs'] ?? 0,
       );
 }
 

@@ -45,7 +45,7 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
     'payloadOff', 'jsonPath', 'valueOn', 'unit', 'filter',
     'min', 'max', 'decimals', 'maxPoints', 'fontSize', 'titleSize',
     'w', 'h', 'joyIntervalMs', 'joyTopicX', 'joyTopicY',
-    'textOn', 'textOff', 'url', 'warnAt', 'irCode',
+    'textOn', 'textOff', 'url', 'warnAt', 'irCode', 'irHoldMs',
     'dp0', 'dp1', 'dp2', 'dp3', 'dp4',
   ];
   late bool _free;
@@ -100,6 +100,7 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
       'url': w.url,
       'warnAt': w.warnAt > 0 ? w.warnAt.toStringAsFixed(0) : '',
       'irCode': w.irCode,
+      'irHoldMs': w.irHoldMs > 0 ? w.irHoldMs.toString() : '',
     };
     // 方向键：5 个键的内容拆开编辑
     final rawParts = w.payload.split('|');
@@ -168,6 +169,7 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
     w.url = ctl('url').text.trim();
     w.warnAt = double.tryParse(ctl('warnAt').text) ?? 0;
     w.irCode = ctl('irCode').text.trim();
+    w.irHoldMs = int.tryParse(ctl('irHoldMs').text.trim()) ?? 0;
     if (w.type == PanelWidgetType.dpad) {
       w.payload = [
         for (int i = 0; i < 5; i++) ctl('dp$i').text.trim(),
@@ -879,6 +881,8 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
             _section('红外按钮'),
             _tf('irCode', '红外编码（点按钮时发送）',
                 hint: 'NEC:0x20DF10EF 或 RAW:9000,4500,...'),
+            _tf('irHoldMs', '长按时长（毫秒，留空=不支持长按）',
+                hint: '如 2000；只有投影仪开机这类要长按的键才填'),
             Row(children: [
               OutlinedButton.icon(
                 onPressed: () async {
@@ -910,7 +914,9 @@ class _EditWidgetScreenState extends State<EditWidgetScreen> {
             ]),
             Text(
               '点这个按钮会按「发布主题」+「发送模板」把上面的编码发出去；'
-              '面板上长按按钮也能直接学习。模板里 {code} 会被本编码替换。',
+              '面板上长按按钮也能直接学习。模板里 {code} 会被本编码替换。'
+              '「长按时长」留空 = 普通轻点（只发 1 帧）；填 2000 = 按住 2 秒，'
+              '适合投影仪开机这种必须长按的设备。',
               style: TextStyle(
                   fontSize: 10,
                   height: 1.5,
