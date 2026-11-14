@@ -386,9 +386,11 @@ class RemoteBody extends StatelessWidget {
       return;
     }
     store.haptic();
-    final tpl = w.payload.trim().isEmpty
-        ? '{"cmd":"send","code":"{code}"}'
-        : w.payload;
+    // 防呆：载荷模板里必须含 {code}，否则（比如被填成 TOGGLE、ON、OFF）
+    // 学到的编码根本发不出去 —— 这里直接回退到标准格式。
+    final tpl = w.payload.contains('{code}')
+        ? w.payload
+        : '{"cmd":"send","code":"{code}"}';
     var body = tpl
         .replaceAll('{code}', _escape(b.code))
         .replaceAll('{label}', _escape(b.label));
@@ -473,9 +475,11 @@ class IrButtonBody extends StatelessWidget {
       return;
     }
     store.haptic();
-    final tpl = w.payload.trim().isEmpty
-        ? '{"cmd":"send","code":"{code}"}'
-        : w.payload;
+    // 防呆：载荷模板里必须含 {code}，否则（比如被填成 TOGGLE、ON、OFF）
+    // 学到的编码根本发不出去 —— 这里直接回退到标准格式。
+    final tpl = w.payload.contains('{code}')
+        ? w.payload
+        : '{"cmd":"send","code":"{code}"}';
     var body = tpl.replaceAll('{code}', _escape(w.irCode.trim()));
     body = applyHold(body, w.irHoldMs);   // 长按：仅当这个按钮设置了长按时长
     store.publish(w.pubTopic.trim(), body,

@@ -282,6 +282,49 @@ class _RemoteEditScreenState extends State<RemoteEditScreen> {
             ],
           ]),
           const SizedBox(height: 8),
+          // 配置体检：这两项填错的话，学到的码永远发不出去
+          if (!widget.widget.payload.contains('{code}') ||
+              !widget.widget.pubTopic.contains('cmd'))
+            Container(
+              width: double.infinity,
+              margin: const EdgeInsets.only(bottom: 10),
+              padding: const EdgeInsets.all(10),
+              decoration: BoxDecoration(
+                color: Colors.orange.withOpacity(0.12),
+                border: Border.all(color: Colors.orange.withOpacity(0.5)),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '⚠️ 配置有问题，学到的码发不出去：\n'
+                    '${!widget.widget.pubTopic.contains('cmd') ? '• 发布主题应为 ir/living/cmd（当前：${widget.widget.pubTopic.isEmpty ? '空' : widget.widget.pubTopic}）\n' : ''}'
+                    '${!widget.widget.payload.contains('{code}') ? '• 发送模板必须含 {code}（当前：${widget.widget.payload.isEmpty ? '空' : widget.widget.payload}）' : ''}',
+                    style: const TextStyle(fontSize: 11, height: 1.5),
+                  ),
+                  const SizedBox(height: 4),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton.icon(
+                      onPressed: () {
+                        setState(() {
+                          widget.widget.pubTopic = 'ir/living/cmd';
+                          widget.widget.payload =
+                              '{"cmd":"send","code":"{code}"}';
+                        });
+                        ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(
+                                duration: Duration(milliseconds: 1600),
+                                content: Text('已修正：主题 ir/living/cmd，模板含 {code}')));
+                      },
+                      icon: const Icon(Icons.build_circle_outlined, size: 16),
+                      label: const Text('一键修正'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           Text(
             '编码支持：NEC:0x20DF10EF、RAW:9000,4500,... 或任意自定义内容。'
             '点按键时按控件的「发送模板」发出去（默认 {"cmd":"send","code":"{code}"}）。\n'
