@@ -951,6 +951,27 @@ List<RemoteButton> defaultRemoteButtons() => [
       RemoteButton(role: 'num0', label: '0'),
     ];
 
+/// 空调遥控模板：一键填充常用键（全部 code 为空，学完即用）。
+/// 布局借用标准 role 让界面更像真空调遥控：
+///   vol± = 温度±（成对大字行）、ch± = 风速±、其余排到自定义区。
+/// 注意：多数空调是「全量状态码」，一个按钮 = 一个完整状态，
+///      所以模式/温度各存一个按钮最可靠。
+List<RemoteButton> defaultAcButtons() => [
+      RemoteButton(role: 'power', label: '电源', color: 0xFFE53935),
+      RemoteButton(role: 'vol-', label: '温度-', color: 0xFF42A5F5),
+      RemoteButton(role: 'vol+', label: '温度+', color: 0xFFEF5350),
+      RemoteButton(role: 'ch-', label: '风速-'),
+      RemoteButton(role: 'ch+', label: '风速+'),
+      RemoteButton(role: 'ac_cool', label: '制冷', color: 0xFF29B6F6),
+      RemoteButton(role: 'ac_heat', label: '制热', color: 0xFFFF7043),
+      RemoteButton(role: 'ac_dry', label: '除湿'),
+      RemoteButton(role: 'ac_fan', label: '送风'),
+      RemoteButton(role: 'ac_auto', label: '自动'),
+      RemoteButton(role: 'ac_swing', label: '摆风'),
+      RemoteButton(role: 'ac_sleep', label: '睡眠'),
+      RemoteButton(role: 'ac_timer', label: '定时'),
+    ];
+
 /// 学习到的一条红外编码（本地库存）
 class IrCode {
   String id;

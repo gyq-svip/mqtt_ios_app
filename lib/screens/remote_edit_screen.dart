@@ -86,6 +86,38 @@ class _RemoteEditScreenState extends State<RemoteEditScreen> {
         RemoteButton(label: '按键${_btns.length + 1}', code: ''))));
   }
 
+  /// 一键套用空调模板：替换成常用键（温度±/风速±/模式/摆风/睡眠/定时）
+  Future<void> _applyAcTemplate() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('套用空调模板'),
+        content: const Text(
+            '会用 13 个空调常用键替换当前按键列表：\n'
+            '电源 / 温度- / 温度+ / 风速- / 风速+ /\n'
+            '制冷 / 制热 / 除湿 / 送风 / 自动 / 摆风 / 睡眠 / 定时\n\n'
+            '当前列表里已学的编码会被清空，之后逐个重新学习即可（学完记得备份）。\n'
+            '个别特殊键（比如"强力""节能"）可以先套模板，再点「加一个按键」补。'),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('套用')),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    setState(() {
+      for (final b in _btns) {
+        b.dispose();
+      }
+      _btns = defaultAcButtons().map((e) => _BtnEdit(e)).toList();
+      _cols = 3;   // 空调键用 3 列更像真遥控
+    });
+  }
+
   Future<void> _importFromLibrary() async {
     final store = Provider.of<AppStore>(context, listen: false);
     if (store.irCodes.isEmpty) {
@@ -299,6 +331,15 @@ class _RemoteEditScreenState extends State<RemoteEditScreen> {
               label: const Text('从红外库导入'),
             ),
           ]),
+          const SizedBox(height: 8),
+          // 一键套用空调模板（不用一个个加）
+          OutlinedButton.icon(
+            onPressed: _applyAcTemplate,
+            icon: const Icon(Icons.ac_unit, size: 16),
+            label: const Text('套用空调模板（温度/模式/风速/摆风…）'),
+            style: OutlinedButton.styleFrom(
+                minimumSize: const Size(double.infinity, 40)),
+          ),
           const SizedBox(height: 30),
         ],
       ),
