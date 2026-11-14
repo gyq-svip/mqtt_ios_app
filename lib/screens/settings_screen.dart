@@ -477,6 +477,44 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
         // ---- 外观 ----
         _head('外观'),
+        // 字号：日志/面板/按钮统一缩放，解决"字太小看不清"
+        Padding(
+          padding: const EdgeInsets.only(top: 6, bottom: 2),
+          child: Row(
+            children: [
+              const Text('字号', style: TextStyle(fontSize: 13)),
+              const SizedBox(width: 10),
+              Text(
+                _scaleLabel(store.uiScale),
+                style: TextStyle(
+                    fontSize: 11,
+                    color: Theme.of(context).colorScheme.primary),
+              ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 4),
+          child: Wrap(
+            spacing: 8,
+            children: [
+              for (final s in const [1.0, 1.15, 1.3, 1.45])
+                ChoiceChip(
+                  label: Text(_scaleLabel(s),
+                      style: const TextStyle(fontSize: 11)),
+                  selected: (store.uiScale - s).abs() < 0.01,
+                  onSelected: (_) => store.setUiScale(s),
+                ),
+            ],
+          ),
+        ),
+        Padding(
+          padding: const EdgeInsets.only(bottom: 6),
+          child: Text('调大后日志、设置、面板文字会一起变大（面板控件按比例缩放，布局不变）',
+              style: TextStyle(
+                  fontSize: 10,
+                  color: Theme.of(context).colorScheme.onSurface.withOpacity(0.55))),
+        ),
         SwitchListTile(
           title: const Text('深色主题', style: TextStyle(fontSize: 13)),
           value: store.darkMode,
@@ -620,4 +658,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ],
     );
   }
+}
+
+/// 字号档位的中文名
+String _scaleLabel(double s) {
+  if (s < 1.05) return '标准';
+  if (s < 1.25) return '大';
+  if (s < 1.38) return '很大';
+  return '特大';
 }

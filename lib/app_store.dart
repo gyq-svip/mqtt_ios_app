@@ -15,6 +15,15 @@ class AppStore extends ChangeNotifier {
   bool editing = false;
   bool darkMode = true;
 
+  /// 全局字号缩放（1.0 标准；日志、面板、按钮一起放大，方便看）
+  double uiScale = 1.0;
+
+  void setUiScale(double v) {
+    uiScale = v.clamp(0.9, 1.6);
+    save();
+    notifyListeners();
+  }
+
   /// 点控件时给一下震动反馈（可在设置里关）
   bool haptics = true;
 
@@ -390,6 +399,7 @@ class AppStore extends ChangeNotifier {
     } else {
       config = MqttConfig.fromJson(j['config'] ?? {});
       darkMode = j['darkMode'] ?? true;
+      uiScale = (j['uiScale'] as num?)?.toDouble() ?? 1.0;
       haptics = j['haptics'] ?? true;
       swipePages = j['swipePages'] ?? true;
       keepAlive = j['keepAlive'] ?? false;
@@ -550,6 +560,7 @@ class AppStore extends ChangeNotifier {
         'schema': 6,
         'config': config.toJson(),
         'darkMode': darkMode,
+        'uiScale': uiScale,
         'haptics': haptics,
         'swipePages': swipePages,
         'keepAlive': keepAlive,
@@ -1487,6 +1498,7 @@ class AppStore extends ChangeNotifier {
       final j = jsonDecode(s) as Map<String, dynamic>;
       config = MqttConfig.fromJson(j['config'] ?? {});
       darkMode = j['darkMode'] ?? true;
+      uiScale = (j['uiScale'] as num?)?.toDouble() ?? 1.0;
       haptics = j['haptics'] ?? haptics;
       swipePages = j['swipePages'] ?? swipePages;
       keepAlive = j['keepAlive'] ?? keepAlive;

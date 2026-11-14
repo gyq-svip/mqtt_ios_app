@@ -164,7 +164,8 @@ class MyApp extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final dark = Provider.of<AppStore>(context).darkMode;
+    final store = Provider.of<AppStore>(context);
+    final dark = store.darkMode;
     return MaterialApp(
       title: 'MQTT 面板',
       navigatorKey: appNavKey,
@@ -172,6 +173,17 @@ class MyApp extends StatelessWidget {
       theme: _theme(false),
       darkTheme: _theme(true),
       themeMode: dark ? ThemeMode.dark : ThemeMode.light,
+      // 全局字号缩放：设置里可调，日志/面板/按钮一起放大
+      builder: (context, child) {
+        final scale = store.uiScale;
+        if (scale == 1.0) return child ?? const SizedBox.shrink();
+        return MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            textScaler: TextScaler.linear(scale),
+          ),
+          child: child ?? const SizedBox.shrink(),
+        );
+      },
       home: const HomeScreen(),
     );
   }
