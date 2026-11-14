@@ -71,16 +71,10 @@ class RemoteBody extends StatelessWidget {
       final fs = round ? 13.0 : 11.0;
       final name = b.label.isEmpty ? remoteRoleLabel(b.role) : b.label;
       return GestureDetector(
-        // 长按开始连发 / 松手停止（像遥控车那样，按多久发多久）
+        // 长按 = 发一条「本地长按」命令（设备端自己连发 ms 毫秒，不依赖松手）
         onLongPressStart: (store.editing || store.irLearnMode)
             ? null
             : (_) => _startRepeat(context, b),
-        onLongPressEnd: (store.editing || store.irLearnMode)
-            ? null
-            : (_) => _stopRepeat(b),
-        onLongPressCancel: (store.editing || store.irLearnMode)
-            ? null
-            : () => _stopRepeat(b),
         child: Material(
         color: c.withOpacity(dark ? 0.16 : 0.12),
         shape: round
@@ -347,7 +341,8 @@ class RemoteBody extends StatelessWidget {
   void _send(BuildContext context, RemoteButton b) =>
       _sendWith(context, b, b.holdMs > 0 ? b.holdMs : 0);
 
-  /// 按住：让固件开始连发（status 会回「连发】开始」）
+  /// 长按：发一条「本地长按」命令，设备端自己精确连发，中途不依赖网络。
+  /// 这样即使网络抖动/stop 丢包，也不会出现"一直发"或"发不出来"。
   void _startRepeat(BuildContext context, RemoteButton b) {
     if (w.pubTopic.trim().isEmpty) return;
     if (b.code.trim().isEmpty) {
@@ -359,19 +354,16 @@ class RemoteBody extends StatelessWidget {
       return;
     }
     store.haptic();
-    store.publish(w.pubTopic.trim(), '{"cmd":"start","code":"${_escape(b.code)}"}',
+    final ms = b.holdMs > 0 ? b.holdMs.clamp(300, 8000) : 3000;
+    store.publish(
+        w.pubTopic.trim(),
+        '{"cmd":"hold","code":"${_escape(b.code)}","ms":$ms,"interval":108}',
         retain: false,
         qos: w.qos,
-        op: '${w.title} · ${b.label}（按住连发）',
+        op: '${w.title} · ${b.label}（长按 ${ms}ms）',
         kind: '遥控');
   }
 
-  /// 松手：让固件停止连发
-  void _stopRepeat(RemoteButton b) {
-    if (w.pubTopic.trim().isEmpty) return;
-    store.publish(w.pubTopic.trim(), '{"cmd":"stop"}',
-        retain: false, qos: w.qos, op: '${w.title} · 停止连发', kind: '遥控');
-  }
 
   void _sendWith(BuildContext context, RemoteButton b, int holdMs) {
     if (w.pubTopic.trim().isEmpty) {

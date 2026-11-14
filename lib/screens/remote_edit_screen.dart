@@ -408,9 +408,10 @@ class _RemoteEditScreenState extends State<RemoteEditScreen> {
               keyboardType: TextInputType.number,
               style: const TextStyle(fontSize: 11),
               decoration: const InputDecoration(
-                labelText: '点按时长（毫秒，留空=只发 1 帧）',
-                hintText: '如 2000；投影仪开机这类要长按的键才填',
-                helperText: '轻点一下按此时长发；按住不放则一直发到松手（与时长无关）',
+                labelText: '长按时长（毫秒，留空=3000）',
+                hintText: '如 3000；投影仪开机/开关机这类要长按的键才需要调',
+                helperText: '留空：轻点发 1 帧、长按 3000ms。填了以后轻点和长按都按这个时长发'
+                    '（设备端本地连发，不受网络影响）',
                 helperMaxLines: 2,
                 isDense: true,
                 contentPadding:
