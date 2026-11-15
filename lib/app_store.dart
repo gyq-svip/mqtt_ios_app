@@ -7,6 +7,7 @@ import 'models.dart';
 import 'mqtt_service.dart';
 import 'net_diag.dart';
 import 'storage.dart';
+import 'device_registry.dart';
 
 class AppStore extends ChangeNotifier {
   MqttConfig config = MqttConfig();
@@ -61,6 +62,11 @@ class AppStore extends ChangeNotifier {
   final Map<String, int> topicSeq = {};
   final Map<String, List<DataPoint>> history = {};
   final List<LogEntry> logs = [];
+
+  /// 设备管理：在线模块注册表 + App 本地别名（重启不丢）
+  final DeviceRegistry deviceRegistry = DeviceRegistry();
+  final Map<String, String> deviceNames = {};
+  bool _deviceSubscribed = false;
 
   String status = '未连接';
   bool connected = false;
@@ -405,6 +411,9 @@ class AppStore extends ChangeNotifier {
       keepAlive = j['keepAlive'] ?? false;
       networkPrimed = j['networkPrimed'] ?? false;
       irNode = j['irNode'] ?? 'ir/living';
+      deviceNames.clear();
+      deviceNames.addAll(Map<String, String>.from(j['deviceNames'] ?? {}));
+      deviceRegistry.applyLocalNames(deviceNames);
       tasks = (j['tasks'] as List? ?? [])
           .map((e) => ScheduledTask.fromJson(e))
           .toList();
@@ -566,6 +575,7 @@ class AppStore extends ChangeNotifier {
         'keepAlive': keepAlive,
         'networkPrimed': networkPrimed,
         'irNode': irNode,
+        'deviceNames': deviceNames,
         'currentPage': currentPage,
         'pages': pages.map((e) => e.toJson()).toList(),
         'tasks': tasks.map((e) => e.toJson()).toList(),
@@ -616,6 +626,7 @@ class AppStore extends ChangeNotifier {
       retryHint = '';
       _retryCount = 0;
       _addLog('sys', 'broker', '已连接 ${config.endpoint}');
+      _deviceSubscribed = false;
       for (final t in subscribeTopics()) {
         _mqtt.subscribe(t);
       }
@@ -672,6 +683,10 @@ class AppStore extends ChangeNotifier {
     s.add('$node/code');
     s.add('$node/status');
     s.add('$node/state');
+    // 设备管理：透传上行（节点回报）、按键、统一设备上报主题
+    s.add('$node/uart');
+    s.add('$node/key');
+    s.add('home/devices/#');
     return s;
   }
 
@@ -680,6 +695,48 @@ class AppStore extends ChangeNotifier {
     for (final t in subscribeTopics()) {
       _mqtt.subscribe(t);
     }
+  }
+
+  // ---------------- 设备管理 ----------------
+  /// 打开设备页时补齐订阅（用通配符一次收全，避免漏掉新主题）
+  void ensureDeviceSubscriptions() {
+    if (!connected || _deviceSubscribed) return;
+    subscribeTopic('home/devices/#');
+    final node = irNode.trim().isEmpty ? 'ir/living' : irNode.trim();
+    subscribeTopic('$node/#');
+    _deviceSubscribed = true;
+  }
+
+  /// 扫描：让所有在线模块回报一次（广播无 ACK，连发 3 次）
+  void scanDevices() {
+    ensureDeviceSubscriptions();
+    for (final p in [DeviceRegistry.scanPayload, DeviceRegistry.pingPayload]) {
+      for (int i = 0; i < 3; i++) {
+        Future.delayed(Duration(milliseconds: 150 * i), () {
+          publish(DeviceRegistry.legacyCmdTopic, p);
+        });
+      }
+    }
+    publish(DeviceRegistry.cmdTopic, DeviceRegistry.scanPayload);
+  }
+
+  /// 改名：本地别名立即生效，同时把 NAME|<id>|<名字> 发给模块（双通道）
+  void renameDevice(String id, String name) {
+    final n = name.trim();
+    if (id.isEmpty || n.isEmpty) return;
+    deviceNames[id] = n;
+    final d = deviceRegistry.devices.putIfAbsent(id, () => KnownDevice(id: id));
+    d.localName = n;
+    d.lastSeen = DateTime.now().millisecondsSinceEpoch;
+    final payload = DeviceRegistry.renamePayload(id, n);
+    publish(DeviceRegistry.cmdTopic, payload);
+    for (int i = 0; i < 3; i++) {
+      Future.delayed(Duration(milliseconds: 150 * i), () {
+        publish(DeviceRegistry.legacyCmdTopic, payload);
+      });
+    }
+    save();
+    notifyListeners();
   }
 
   void disconnect() {
@@ -1047,6 +1104,11 @@ class AppStore extends ChangeNotifier {
     latest[topic] = payload;
     topicSeq[topic] = (topicSeq[topic] ?? 0) + 1;   // 每来一条就 +1，供"是否有新消息"判断
     _addLog('in', topic, payload);
+
+    // 设备管理：从任意上行消息里识别模块上报，套用本地别名
+    if (deviceRegistry.ingest(topic, payload)) {
+      deviceRegistry.applyLocalNames(deviceNames);
+    }
 
     // 找到所有引用该主题的曲线序列 / 数值控件，按其 jsonPath 记点
     final paths = <String>{};
@@ -1503,6 +1565,9 @@ class AppStore extends ChangeNotifier {
       swipePages = j['swipePages'] ?? swipePages;
       keepAlive = j['keepAlive'] ?? keepAlive;
       irNode = j['irNode'] ?? irNode;
+      deviceNames.clear();
+      deviceNames.addAll(Map<String, String>.from(j['deviceNames'] ?? {}));
+      deviceRegistry.applyLocalNames(deviceNames);
       tasks = (j['tasks'] as List? ?? [])
           .map((e) => ScheduledTask.fromJson(e))
           .toList();

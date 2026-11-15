@@ -9,6 +9,8 @@ import '../models.dart';
 import '../version.dart';
 import 'ir_learn_screen.dart';
 import 'task_edit_screen.dart';
+import 'devices_screen.dart';
+import 'help_screen.dart';
 
 class ManageScreen extends StatefulWidget {
   const ManageScreen({super.key});
@@ -34,6 +36,18 @@ class _ManageScreenState extends State<ManageScreen> {
               scrollDirection: Axis.horizontal,
               padding: const EdgeInsets.symmetric(horizontal: 10),
               children: [
+                _quick(context, Icons.hub_outlined, '设备管理', () {
+                  Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                          builder: (_) => const DevicesScreen()));
+                }, cs),
+                _quick(context, Icons.menu_book_outlined, '指令帮助', () {
+                  Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                          builder: (_) => const HelpScreen()));
+                }, cs),
                 _quick(context, Icons.sensors, '红外学习', () {
                   Navigator.push(
                       context,
