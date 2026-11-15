@@ -85,6 +85,16 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # ubuntu-latest 默认 JDK 已升到 25（class file major 69），
+      # 项目里的 Gradle 8.3 不认，会报
+      # "Unsupported class file major version 69" 直接挂掉。
+      # Flutter 3.24.5 + Gradle 8.3 配 JDK 17 才稳，这里显式锁死。
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
       - name: Setup Flutter
         uses: subosito/flutter-action@v2
         with:
