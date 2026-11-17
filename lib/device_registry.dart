@@ -1,9 +1,16 @@
 // 设备注册表：从 MQTT 消息里识别在线模块，维护「设备 ID → 名字」映射。
+//
+// ★ 2.0 起以 MAC 为准：
+//   固件上报 {"id":"gw-a1b2c3","mac":"AA:BB:CC:DD:EE:FF","ip":"192.168.71.89",...}
+//   - id 由 MAC 派生，DHCP 换 IP 不会变成一台新设备；
+//   - 旧固件的 id 是 gw-<IP去点>（如 gw-1921687189），收到带 MAC 的上报时
+//     自动把旧记录和本地别名迁移到新 ID，不用重新命名；
+//   - 同一 MAC 只保留一条记录，多播报/多通道也不会重复。
+//
 // 兼容三种上报格式：
 //   1) 新版 JSON：home/devices/announce 或 ir/living/uart 里的 TXT:DEV:{...}
 //   2) 现有 ESP-01 文本：TXT:OTA:ANNOUNCE:<id>:<ip>:<ver> 等
 //   3) 网关上线播报：ir/living/status 里 "online ... IP=..."
-// 名字优先用 App 本地别名（deviceNames），这样即使模块还没支持改名也能先标上。
 import 'dart:convert';
 
 class KnownDevice {
@@ -13,6 +20,7 @@ class KnownDevice {
   String type;
   String ver;
   String ip;
+  String mac;
   String mode;
   int lastSeen; // 毫秒时间戳
 
@@ -23,6 +31,7 @@ class KnownDevice {
     this.type = '',
     this.ver = '',
     this.ip = '',
+    this.mac = '',
     this.mode = '',
     int? lastSeen,
   }) : lastSeen = lastSeen ?? DateTime.now().millisecondsSinceEpoch;
@@ -39,7 +48,7 @@ class KnownDevice {
   String get ago {
     final s = (DateTime.now().millisecondsSinceEpoch - lastSeen) ~/ 1000;
     if (s < 10) return '刚刚';
-    if (s < 60) return '${s}秒前';
+    if (s < 60) return '$s秒前';
     if (s < 3600) return '${s ~/ 60}分钟前';
     return '${s ~/ 3600}小时前';
   }
@@ -52,6 +61,8 @@ class KnownDevice {
         return '红外网关';
       case 'key-node':
         return '八键节点';
+      case 'mqtt-broker':
+        return 'MQTT 网关';
       case 'esp32':
         return 'ESP32 网关';
       default:
@@ -71,10 +82,23 @@ class KnownDevice {
         return mode.isEmpty ? '—' : mode;
     }
   }
+
+  /// 有 IP 就能通过 http://IP/up 升级（八键/ESP-01 进了升级窗口才有 IP）
+  bool get canOta {
+    final s = ip.trim();
+    return s.isNotEmpty && s != '0.0.0.0';
+  }
+
+  /// 支持「重启进升级窗口」的节点
+  bool get supportsOtaWindow =>
+      type == 'esp01-bridge' || type == 'key-node';
 }
 
 class DeviceRegistry {
   final Map<String, KnownDevice> devices = {};
+
+  /// ID 迁移（旧 IP-ID → 新 MAC-ID）时回调，AppStore 用它把本地别名搬过去
+  void Function(String oldId, String newId)? onIdMigrated;
 
   /// 改名指令：ESP-NOW 是广播，所以必须带 deviceId，只有匹配的模块才改。
   static const String cmdTopic = 'home/devices/cmd';
@@ -84,6 +108,28 @@ class DeviceRegistry {
 
   static String renamePayload(String id, String name) =>
       'NAME|$id|${name.trim()}';
+
+  /// ★ 单台重启：带 |ID 的指令只有匹配的设备执行，其他设备不会跟着重启。
+  static String targeted(String cmd, String id) {
+    final s = id.trim();
+    return s.isEmpty ? cmd : '$cmd|$s';
+  }
+
+  static String rebootFor(String id) => targeted('OTA:REBOOT', id);
+  static String pingFor(String id) => targeted('OTA:PING', id);
+  static String otaOnFor(String id) => targeted('OTA:ON', id);
+  static String otaOffFor(String id) => targeted('OTA:OFF', id);
+
+  /// MAC 规范化：AA:BB:CC:DD:EE:FF / aabbccddeeff / aa-bb-... 统一成大写冒号
+  static String normMac(String raw) {
+    final hex = raw.toUpperCase().replaceAll(RegExp(r'[^0-9A-F]'), '');
+    if (hex.length != 12) return raw.trim().toUpperCase();
+    return [
+      for (int i = 0; i < 12; i += 2) hex.substring(i, i + 2)
+    ].join(':');
+  }
+
+  bool _oldIpId(String id) => RegExp(r'^gw-\d{8,12}$').hasMatch(id);
 
   /// 返回 true 表示注册表有变化（需要刷新 UI）。
   bool ingest(String topic, String payload) {
@@ -95,7 +141,7 @@ class DeviceRegistry {
       final raw = s.startsWith('DEV:') ? s.substring(4).trim() : s;
       try {
         final j = Map<String, dynamic>.from(jsonDecode(raw) as Map);
-        final id = (j['id'] ?? '').toString();
+        final id = (j['id'] ?? '').toString().trim();
         if (id.isEmpty) return false;
         _touch(
           id,
@@ -103,6 +149,7 @@ class DeviceRegistry {
           type: (j['type'] ?? '').toString(),
           ver: (j['ver'] ?? '').toString(),
           ip: (j['ip'] ?? '').toString(),
+          mac: (j['mac'] ?? '').toString(),
           mode: (j['mode'] ?? '').toString(),
         );
         return true;
@@ -111,7 +158,7 @@ class DeviceRegistry {
       }
     }
 
-    // ② ESP-01 文本回报
+    // ② ESP-01 文本回报（只有 id/ip，没有 MAC）
     if (s.startsWith('OTA:')) {
       final p = s.split(':');
       if (p.length >= 4) {
@@ -125,9 +172,7 @@ class DeviceRegistry {
             type: 'esp01-bridge',
             ip: p[3] == '0.0.0.0' ? '' : p[3],
             ver: p.length >= 5 ? p[4] : '',
-            mode: kind == 'ANNOUNCE'
-                ? 'ota'
-                : (kind == 'OFFLINE' ? 'transparent' : 'transparent'),
+            mode: kind == 'ANNOUNCE' ? 'ota' : 'transparent',
           );
           return true;
         }
@@ -138,20 +183,31 @@ class DeviceRegistry {
       }
     }
 
-    // ③ 网关上线播报
+    // ③ 网关上线播报：文本里没有 ID，只有 IP。
+    //    先看是不是已知设备（同 IP 就刷新那一台），避免再造一个 gw-<IP> 幽灵设备。
     if (topic == 'ir/living/status' && s.contains('online')) {
       final m = RegExp(r'IP=([0-9.]+)').firstMatch(s);
       if (m != null) {
         final ip = m.group(1)!;
-        _touch('gw-${ip.replaceAll('.', '')}',
-            type: 'ir-gateway', ip: ip, mode: 'online');
+        final known = devices.values.where((d) => d.ip == ip).toList();
+        if (known.isNotEmpty) {
+          _touch(known.first.id, ip: ip, mode: 'online');
+        } else {
+          _touch('gw-${ip.replaceAll('.', '')}',
+              type: 'ir-gateway', ip: ip, mode: 'online');
+        }
         return true;
       }
     }
 
-    // ④ 八键节点 / 天问状态心跳（没有 id，用固定 id）
+    // ④ 八键节点 / 天问状态心跳（没有 id，优先挂到已知的八键节点上）
     if (s.startsWith('nodes/relay1/state') || topic == 'ir/living/key') {
-      _touch('kfb-8key', type: 'key-node', mode: 'transparent');
+      final node = devices.values.where((d) => d.type == 'key-node');
+      if (node.isNotEmpty) {
+        _touch(node.first.id, type: 'key-node', mode: 'transparent');
+      } else {
+        _touch('kfb-8key', type: 'key-node', mode: 'transparent');
+      }
       return true;
     }
     return false;
@@ -163,15 +219,60 @@ class DeviceRegistry {
     String type = '',
     String ver = '',
     String ip = '',
+    String mac = '',
     String mode = '',
   }) {
+    final m = mac.isEmpty ? '' : normMac(mac);
+
+    // 同一 MAC 已经以别的 ID 登记过 → 合并到新 ID（旧固件 gw-<IP> 升级后就是这条路径）
+    if (m.isNotEmpty) {
+      for (final old in devices.values.where((d) => d.mac == m && d.id != id).toList()) {
+        _mergeInto(old, id);
+      }
+    }
+
+    // 旧 IP 派生 ID：同 IP 的旧记录并到新记录上（迁移本地别名，不产生重复设备）
+    // 只在旧记录没有 MAC 时合并，避免 DHCP 把同一 IP 分给另一台设备时张冠李戴
+    if (ip.isNotEmpty) {
+      final legacy = 'gw-${ip.replaceAll('.', '')}';
+      final old = devices[legacy];
+      if (legacy != id && old != null && _oldIpId(legacy) && old.mac.isEmpty) {
+        _mergeInto(old, id);
+      }
+
+      final old8 = devices['kfb-8key'];
+      if (old8 != null && id != 'kfb-8key' && id.startsWith('kfb-') && old8.mac.isEmpty) {
+        _mergeInto(old8, id);
+      }
+    }
+
     final d = devices.putIfAbsent(id, () => KnownDevice(id: id));
     if (name.isNotEmpty) d.name = name;
     if (type.isNotEmpty) d.type = type;
     if (ver.isNotEmpty) d.ver = ver;
-    if (ip.isNotEmpty) d.ip = ip;
+    // 0.0.0.0 表示当前没联网（ESP-01 纯透传），清掉旧 IP 免得显示一个打不开的升级链接
+    if (ip.isNotEmpty) d.ip = (ip == '0.0.0.0' ? '' : ip);
+    if (m.isNotEmpty) d.mac = m;
     if (mode.isNotEmpty) d.mode = mode;
     d.lastSeen = DateTime.now().millisecondsSinceEpoch;
+  }
+
+  /// 把 old 的名字/别名搬到 new，然后删掉 old
+  void _mergeInto(KnownDevice old, String newId) {
+    if (old.id == newId) return;
+    final d = devices.putIfAbsent(newId, () => KnownDevice(id: newId));
+    if (d.name.isEmpty) d.name = old.name;
+    if (d.localName.isEmpty) d.localName = old.localName;
+    if (d.type.isEmpty) d.type = old.type;
+    if (d.ver.isEmpty) d.ver = old.ver;
+    if (d.ip.isEmpty) d.ip = old.ip;
+    if (d.mac.isEmpty) d.mac = old.mac;
+    if (d.mode.isEmpty) d.mode = old.mode;
+    d.lastSeen = DateTime.now().millisecondsSinceEpoch;
+    devices.remove(old.id);
+    if (old.localName.trim().isNotEmpty || old.name.trim().isNotEmpty) {
+      onIdMigrated?.call(old.id, newId);
+    }
   }
 
   void applyLocalNames(Map<String, String> names) {

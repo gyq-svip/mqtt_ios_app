@@ -1,7 +1,7 @@
 name: mqtt_controller
 description: 可扩展的 MQTT 控制台：继电器开关、传感器显示、自定义按钮，对接 ESP32 局域网网关。
 publish_to: 'none'
-version: 1.16.0+18
+version: 1.17.0+19
 
 environment:
   sdk: '>=3.0.0 <4.0.0'
@@ -12,6 +12,7 @@ dependencies:
   provider: ^6.1.1
   mqtt_client: ^10.0.0
   shared_preferences: ^2.2.2
+  file_picker: ^8.1.2
 
 dev_dependencies:
   flutter_test:

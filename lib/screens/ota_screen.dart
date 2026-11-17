@@ -1,0 +1,333 @@
+// 手机端固件升级页：选一个 .bin → POST 到 http://<设备IP>/up/update
+// 设备侧接口（ESP32 / ESP8266 统一）：
+//   GET  /up          升级页（浏览器也能用）
+//   POST /up/update   multipart/form-data，字段名 firmware
+// 上传完成设备会自己重启，页面随后轮询设备是否回来。
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+class OtaScreen extends StatefulWidget {
+  final String deviceName;
+  final String deviceId;
+  final String ip;
+  final String ver;
+
+  const OtaScreen({
+    super.key,
+    required this.deviceName,
+    required this.deviceId,
+    required this.ip,
+    this.ver = '',
+  });
+
+  @override
+  State<OtaScreen> createState() => _OtaScreenState();
+}
+
+class _OtaScreenState extends State<OtaScreen> {
+  Uint8List? _bytes;
+  String _fileName = '';
+  bool _uploading = false;
+  bool _rebooting = false;
+  double _progress = 0;
+  String _message = '';
+  bool _ok = false;
+
+  String get _base => 'http://${widget.ip}';
+
+  Future<void> _pick() async {
+    try {
+      final r = await FilePicker.platform.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: ['bin'],
+        withData: true,
+      );
+      if (r == null || r.files.isEmpty) return;
+      final f = r.files.first;
+      final data = f.bytes;
+      if (data == null) {
+        _toast('读不到文件内容，换一个文件试试');
+        return;
+      }
+      setState(() {
+        _bytes = data;
+        _fileName = f.name;
+        _message = '';
+        _ok = false;
+        _progress = 0;
+      });
+    } catch (e) {
+      _toast('选择文件失败：$e');
+    }
+  }
+
+  void _toast(String s) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(s), duration: const Duration(seconds: 2)));
+  }
+
+  Future<void> _upload() async {
+    final bytes = _bytes;
+    if (bytes == null || bytes.isEmpty) {
+      _toast('先选一个 .bin 固件');
+      return;
+    }
+    setState(() {
+      _uploading = true;
+      _progress = 0;
+      _ok = false;
+      _message = '正在连接 ${widget.ip} …';
+    });
+
+    final boundary = '----ESPOTA${DateTime.now().microsecondsSinceEpoch}';
+    final name = _fileName.isEmpty ? 'firmware.bin' : _fileName;
+    final head = utf8.encode(
+        '--$boundary\r\n'
+        'Content-Disposition: form-data; name="firmware"; filename="$name"\r\n'
+        'Content-Type: application/octet-stream\r\n\r\n');
+    final tail = utf8.encode('\r\n--$boundary--\r\n');
+    final total = head.length + bytes.length + tail.length;
+
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+    var sent = 0;
+    var closedByDevice = false;
+    try {
+      final req = await client.postUrl(Uri.parse('$_base/up/update'));
+      req.headers.set('Content-Type', 'multipart/form-data; boundary=$boundary');
+      req.headers.contentLength = total;
+
+      req.add(head);
+      sent = head.length;
+      const chunk = 8 * 1024;
+      for (int i = 0; i < bytes.length; i += chunk) {
+        final end = (i + chunk < bytes.length) ? i + chunk : bytes.length;
+        req.add(bytes.sublist(i, end));
+        sent += end - i;
+        if (mounted) {
+          setState(() {
+            _progress = sent / total;
+            _message = '正在上传 ${(sent / 1024).toStringAsFixed(0)} / '
+                '${(bytes.length / 1024).toStringAsFixed(0)} KB';
+          });
+        }
+        await req.flush().timeout(const Duration(seconds: 15));
+      }
+      req.add(tail);
+      sent += tail.length;
+      setState(() => _message = '校验并写入 Flash…');
+
+      final resp = await req.close().timeout(const Duration(seconds: 60));
+      final body = await resp.transform(utf8.decoder).join();
+      if (resp.statusCode == 200) {
+        setState(() => _progress = 1);
+        await _waitReboot();
+      } else {
+        setState(() {
+          _ok = false;
+          _message = '设备返回 ${resp.statusCode}：${_short(body)}';
+        });
+      }
+    } on SocketException catch (e) {
+      // 上传完最后一段后设备就重启了，连接被掐断是正常现象
+      if (sent >= total - tail.length) {
+        closedByDevice = true;
+        await _waitReboot();
+      } else {
+        setState(() {
+          _ok = false;
+          _message = '连不上 ${widget.ip}：${e.osError?.message ?? e.message}\n'
+              '确认手机和设备在同一个 WiFi，且设备有 IP（/up 能打开）。';
+        });
+      }
+    } catch (e) {
+      setState(() {
+        _ok = false;
+        _message = closedByDevice ? '上传完成，但读回执超时' : '升级失败：$e';
+      });
+    } finally {
+      client.close(force: true);
+      if (mounted) setState(() => _uploading = false);
+    }
+  }
+
+  String _short(String s) {
+    final t = s.replaceAll(RegExp(r'<[^>]+>'), ' ').replaceAll(RegExp(r'\s+'), ' ').trim();
+    return t.length > 160 ? '${t.substring(0, 160)}…' : (t.isEmpty ? '无内容' : t);
+  }
+
+  /// 设备升级完会重启，轮询直到它重新提供网页
+  Future<void> _waitReboot() async {
+    setState(() {
+      _rebooting = true;
+      _ok = true;
+      _progress = 1;
+      _message = '固件已写入，设备正在重启…';
+    });
+    for (int i = 0; i < 40; i++) {
+      await Future.delayed(const Duration(milliseconds: 1500));
+      final up = await _probe();
+      if (up != null) {
+        setState(() {
+          _rebooting = false;
+          _ok = true;
+          _message = '升级完成，设备已重新上线${up.isEmpty ? '' : '\n$up'}';
+        });
+        return;
+      }
+      if (!mounted) return;
+      setState(() => _message = '固件已写入，等待设备重启…（${(i + 1) * 1.5 ~/ 1}s）');
+    }
+    setState(() {
+      _rebooting = false;
+      _ok = false;
+      _message = '上传完成，但 60 秒内没等到设备上线。\n'
+          '稍等一会儿回设备列表点刷新；若一直不在线，重新上电再看。';
+    });
+  }
+
+  /// 探活：能打开 /up 就说明设备回来了。返回页面里识别到的版本号（能识别就给）
+  Future<String?> _probe() async {
+    final c = HttpClient()..connectionTimeout = const Duration(seconds: 3);
+    try {
+      final req = await c.getUrl(Uri.parse('$_base/up'));
+      final resp = await req.close().timeout(const Duration(seconds: 4));
+      final body = await resp.transform(utf8.decoder).join();
+      if (resp.statusCode != 200) return null;
+      final m = RegExp(r'(?:IRTest32|IRTest8266|ESP01-Bridge-OTA|KFB-8Key|MQTTBroker)[-\w.]*')
+          .firstMatch(body);
+      return m == null ? '' : '当前版本 ${m.group(0)}';
+    } catch (_) {
+      return null;
+    } finally {
+      c.close(force: true);
+    }
+  }
+
+  Future<void> _copyUrl() async {
+    await Clipboard.setData(ClipboardData(text: '$_base/up'));
+    _toast('已复制 $_base/up');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final kb = _bytes == null ? 0.0 : _bytes!.length / 1024;
+    return Scaffold(
+      appBar: AppBar(title: const Text('固件升级')),
+      body: ListView(
+        padding: const EdgeInsets.fromLTRB(14, 12, 14, 28),
+        children: [
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(14),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(widget.deviceName,
+                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 8),
+                  _kv('设备 ID', widget.deviceId),
+                  _kv('IP', widget.ip),
+                  if (widget.ver.isNotEmpty) _kv('当前版本', widget.ver),
+                  const SizedBox(height: 6),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: InkWell(
+                          onTap: _copyUrl,
+                          child: Text('$_base/up',
+                              style: TextStyle(
+                                  fontSize: 11.5,
+                                  fontFamily: 'monospace',
+                                  color: cs.primary)),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: '复制升级地址',
+                        icon: const Icon(Icons.copy, size: 15),
+                        onPressed: _copyUrl,
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 4),
+          OutlinedButton.icon(
+            onPressed: _uploading || _rebooting ? null : _pick,
+            icon: const Icon(Icons.folder_open, size: 18),
+            label: const Text('选择 .bin 固件'),
+          ),
+          if (_bytes != null)
+            Padding(
+              padding: const EdgeInsets.only(top: 8, left: 4),
+              child: Text('$_fileName  ·  ${kb.toStringAsFixed(1)} KB',
+                  style: const TextStyle(fontSize: 12)),
+            ),
+          const SizedBox(height: 10),
+          FilledButton.icon(
+            onPressed: (_bytes == null || _uploading || _rebooting) ? null : _upload,
+            icon: _uploading
+                ? const SizedBox(
+                    width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))
+                : const Icon(Icons.system_update_alt, size: 18),
+            label: Text(_rebooting ? '等待设备重启…' : '开始升级'),
+          ),
+          if (_progress > 0)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: LinearProgressIndicator(value: _progress.clamp(0.0, 1.0), minHeight: 6),
+              ),
+            ),
+          if (_message.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 12),
+              child: Text(
+                _message,
+                style: TextStyle(
+                    fontSize: 12,
+                    height: 1.6,
+                    color: _ok ? Colors.green : cs.onSurface.withOpacity(0.8)),
+              ),
+            ),
+          const SizedBox(height: 18),
+          Text(
+            '说明：\n'
+            '1. 手机和设备要在同一个 WiFi 下，设备必须已经拿到 IP。\n'
+            '2. 上传过程中别断电、别切后台；固件约 0.3~1.2MB，一般 10~30 秒。\n'
+            '3. 升完设备自动重启，MQTT 会断十几秒，属正常。\n'
+            '4. 只能刷对应型号的固件：ESP8266 用 8266 的 bin，ESP32 用 ESP32 的 bin。',
+            style: TextStyle(
+                fontSize: 11.5, height: 1.7, color: cs.onSurface.withOpacity(0.6)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _kv(String k, String v) => Padding(
+        padding: const EdgeInsets.only(bottom: 3),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SizedBox(
+                width: 62,
+                child: Text(k,
+                    style: const TextStyle(fontSize: 11, color: Colors.grey))),
+            Expanded(
+                child: Text(v,
+                    style: const TextStyle(
+                        fontSize: 11.5, fontFamily: 'monospace'))),
+          ],
+        ),
+      );
+}

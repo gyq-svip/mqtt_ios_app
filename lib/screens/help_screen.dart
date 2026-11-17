@@ -56,7 +56,7 @@ const List<CmdGroup> kCmdGroups = [
   CmdGroup('ESP-01 透传桥 · OTA 指令',
       hint: '全部发到 ir/living/uart_tx，纯文本。广播无 ACK，同一条连发 3 次',
       items: [
-        CmdItem('OTA:REBOOT', '重启 → 连 WiFi + 开 /ir 网页 5 分钟 + 报 IP', note: '主用；平时不联网，只有这条才联网'),
+        CmdItem('OTA:REBOOT', '重启 → 连 WiFi + 开 /up 网页 5 分钟 + 报 IP', note: '主用；平时不联网，只有这条才联网'),
         CmdItem('OTA:ON', '直接进 5 分钟升级窗口（不重启，双保险）', note: '窗口内重复发可续期'),
         CmdItem('OTA:OFF', '立即重启回纯透传'),
         CmdItem('OTA:PING', '探活，回 OTA:PONG:<id>:ota/transparent'),
@@ -68,7 +68,7 @@ const List<CmdGroup> kCmdGroups = [
       hint: '出现在 ir/living/uart，带 TXT: 前缀',
       items: [
         CmdItem('OTA:READY:<id>:0.0.0.0:<ver>', '普通上电，纯透传（不连 WiFi）'),
-        CmdItem('OTA:ANNOUNCE:<id>:<ip>:<ver>', '进升级窗口，网页 http://<ip>/ir'),
+        CmdItem('OTA:ANNOUNCE:<id>:<ip>:<ver>', '进升级窗口，网页 http://<ip>/up'),
         CmdItem('OTA:REBOOTING', '收到重启指令'),
         CmdItem('OTA:OFFLINE:<id>:<ip>:<ver>', '退出升级窗口'),
         CmdItem('OTA:WIFIFAIL:<id>:<ip>:<ver>', 'WiFi 连不上，自动重启回透传'),
@@ -76,7 +76,7 @@ const List<CmdGroup> kCmdGroups = [
         CmdItem('OTA:WIFISAVED / OTA:WIFIBAD', '改 WiFi 指令结果'),
       ]),
   CmdGroup('8266 红外网关 · ir/living/cmd（JSON）',
-      hint: '网页 OTA：http://192.168.71.114/ir （根路径 404，无密码）',
+      hint: '网页 OTA：http://<设备IP>/up （根路径 404，无密码；App 里点设备卡片也能直接传）',
       items: [
         CmdItem('{"cmd":"learn","timeout":20}', '开学习窗口，20 秒内按遥控器'),
         CmdItem('{"cmd":"send","code":"NEC:0x805"}', '发一个码，支持 RAW:'),
@@ -94,7 +94,7 @@ const List<CmdGroup> kCmdGroups = [
   CmdGroup('常用流程 · 现场备注',
       hint: '踩过的坑，忘了先看这里',
       items: [
-        CmdItem('升级 ESP-01', '发 OTA:REBOOT → 看 ANNOUNCE 里的 IP → 浏览器 http://<IP>/ir 传 bin → 自动回透传',
+        CmdItem('升级 ESP-01', '点设备卡片「手机升级固件」直接选 bin 上传；或浏览器打开 http://<IP>/up',
             note: '窗口 5 分钟；bin ≤470KB，分区 1MB(FS:64KB OTA:~470KB)'),
         CmdItem('断电重插', '永远回纯透传（RTC 标志被清），不会莫名联网'),
         CmdItem('ESP-01 接线', 'EN→3.3V、IO0 悬空/3.3V、VCC 3.3V≥300mA、共地、TX↔RX 交叉',

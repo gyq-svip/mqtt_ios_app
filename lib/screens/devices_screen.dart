@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 
 import '../app_store.dart';
 import '../device_registry.dart';
+import 'ota_screen.dart';
 
 class DevicesScreen extends StatefulWidget {
   const DevicesScreen({super.key});
@@ -106,6 +107,18 @@ class _DevicesScreenState extends State<DevicesScreen> {
                   duration: Duration(seconds: 1)));
             },
           ),
+          PopupMenuButton<String>(
+            tooltip: '更多',
+            onSelected: (v) {
+              if (v == 'reboot_all') _confirmRebootAll(context, store);
+            },
+            itemBuilder: (_) => const [
+              PopupMenuItem(
+                value: 'reboot_all',
+                child: Text('重启所有设备（广播）', style: TextStyle(fontSize: 13)),
+              ),
+            ],
+          ),
         ],
       ),
       body: Column(
@@ -155,6 +168,44 @@ class _DevicesScreenState extends State<DevicesScreen> {
                   ),
           ),
         ],
+      ),
+    );
+  }
+
+  /// 全部重启是广播，会打断所有节点，所以必须二次确认
+  void _confirmRebootAll(BuildContext context, AppStore store) {
+    showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('重启所有设备？'),
+        content: const Text(
+            '这条是广播指令，家里所有 ESP-01 / 八键节点 / 红外网关都会重启一次。\n\n'
+            '只想重启某一台的话，回列表点那台设备上的「重启本机」，不会影响其他设备。',
+            style: TextStyle(fontSize: 12.5, height: 1.6)),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('全部重启')),
+        ],
+      ),
+    ).then((ok) {
+      if (ok != true) return;
+      if (!context.mounted) return;
+      store.broadcastDeviceCmd('OTA:REBOOT');
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('已广播 OTA:REBOOT ×3'), duration: Duration(seconds: 2)));
+    });
+  }
+
+  void _openOta(BuildContext context, KnownDevice d) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (_) => OtaScreen(
+          deviceName: d.displayName,
+          deviceId: d.id,
+          ip: d.ip,
+          ver: d.ver,
+        ),
       ),
     );
   }
@@ -215,35 +266,78 @@ class _DevicesScreenState extends State<DevicesScreen> {
                     fontSize: 10.5,
                     fontFamily: 'monospace',
                     color: cs.onSurface.withOpacity(0.6))),
-            if (d.ip.isNotEmpty)
+            if (d.mac.isNotEmpty)
               Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: Text('IP  ${d.ip}   →   http://${d.ip}/ir',
+                padding: const EdgeInsets.only(top: 1),
+                child: Text('MAC ${d.mac}',
                     style: TextStyle(
                         fontSize: 10.5,
                         fontFamily: 'monospace',
-                        color: cs.primary.withOpacity(0.9))),
+                        color: cs.onSurface.withOpacity(0.6))),
               ),
-            if (d.type == 'esp01-bridge' || d.id.startsWith('esp01-'))
+            if (d.ip.isNotEmpty)
               Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Row(
-                  children: [
-                    _action(context, store, '唤醒升级',
-                        DeviceRegistry.legacyCmdTopic, 'OTA:REBOOT'),
-                    const SizedBox(width: 8),
-                    _action(context, store, '探活',
-                        DeviceRegistry.legacyCmdTopic, 'OTA:PING'),
-                    const SizedBox(width: 8),
-                    _action(context, store, '退回透传',
-                        DeviceRegistry.legacyCmdTopic, 'OTA:OFF'),
-                  ],
+                padding: const EdgeInsets.only(top: 4),
+                child: InkWell(
+                  onTap: d.canOta ? () => _openOta(context, d) : null,
+                  borderRadius: BorderRadius.circular(4),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 3),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text('IP  ${d.ip}   →   http://${d.ip}/up',
+                              style: TextStyle(
+                                  fontSize: 10.5,
+                                  fontFamily: 'monospace',
+                                  color: cs.primary.withOpacity(0.9))),
+                        ),
+                        if (d.canOta)
+                          Icon(Icons.open_in_new,
+                              size: 13, color: cs.primary.withOpacity(0.8)),
+                      ],
+                    ),
+                  ),
                 ),
               ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 6,
+              runSpacing: 6,
+              children: [
+                if (d.canOta)
+                  _btn(context, Icons.system_update_alt, '手机升级固件', cs.primary,
+                      () => _openOta(context, d)),
+                _btn(context, Icons.restart_alt, '重启本机', cs.primary, () {
+                  store.sendToDevice(d.id, 'OTA:REBOOT');
+                  _snack('已发 OTA:REBOOT|${d.id} ×3（只重启这台）');
+                }),
+                if (d.supportsOtaWindow) ...[
+                  _btn(context, Icons.wifi_tethering, '进升级窗口', cs.primary, () {
+                    store.sendToDevice(d.id, 'OTA:ON');
+                    _snack('已发 OTA:ON|${d.id} ×3');
+                  }),
+                  _btn(context, Icons.bolt, '探活', cs.primary, () {
+                    store.sendToDevice(d.id, 'OTA:PING');
+                    _snack('已发 OTA:PING|${d.id} ×3，等回报');
+                  }),
+                  _btn(context, Icons.link_off, '退回透传', cs.primary, () {
+                    store.sendToDevice(d.id, 'OTA:OFF');
+                    _snack('已发 OTA:OFF|${d.id} ×3');
+                  }),
+                ],
+              ],
+            ),
           ],
         ),
       ),
     );
+  }
+
+  void _snack(String s) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text(s), duration: const Duration(seconds: 2)));
   }
 
   Widget _chip(ColorScheme cs, String s) => Container(
@@ -256,27 +350,18 @@ class _DevicesScreenState extends State<DevicesScreen> {
             style: TextStyle(fontSize: 10, color: cs.primary.withOpacity(0.95))),
       );
 
-  Widget _action(BuildContext context, AppStore store, String label,
-      String topic, String payload) {
-    return Expanded(
-      child: OutlinedButton(
-        style: OutlinedButton.styleFrom(
-          padding: const EdgeInsets.symmetric(vertical: 4),
-          minimumSize: const Size(0, 30),
-          textStyle: const TextStyle(fontSize: 10.5),
-        ),
-        onPressed: () {
-          for (int i = 0; i < 3; i++) {
-            Future.delayed(Duration(milliseconds: i * 150), () {
-              store.publish(topic, payload);
-            });
-          }
-          ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-              content: Text('已发 $payload ×3'),
-              duration: const Duration(seconds: 1)));
-        },
-        child: Text(label),
+  Widget _btn(BuildContext context, IconData icon, String label, Color color,
+      VoidCallback onTap) {
+    return OutlinedButton.icon(
+      style: OutlinedButton.styleFrom(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 2),
+        minimumSize: const Size(0, 30),
+        visualDensity: VisualDensity.compact,
+        textStyle: const TextStyle(fontSize: 10.5),
       ),
+      onPressed: onTap,
+      icon: Icon(icon, size: 13),
+      label: Text(label),
     );
   }
 }

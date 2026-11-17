@@ -95,6 +95,16 @@ class AppStore extends ChangeNotifier {
   AppStore() {
     _mqtt.onMessage = _onMessage;
     _mqtt.onStatus = _onStatus;
+    // 设备 ID 从「gw-<IP>」升级成「gw-<MAC>」后，把本地起的名字跟着搬过去
+    deviceRegistry.onIdMigrated = _migrateDeviceName;
+  }
+
+  void _migrateDeviceName(String oldId, String newId) {
+    final n = deviceNames.remove(oldId);
+    if (n != null && n.trim().isNotEmpty) {
+      deviceNames[newId] = n;
+      _saveSoon();
+    }
   }
 
   @override
@@ -737,6 +747,28 @@ class AppStore extends ChangeNotifier {
     }
     save();
     notifyListeners();
+  }
+
+  /// 单台设备指令（重启/探活/进升级窗口）：带 |ID，只有这台执行，其他设备不受影响。
+  /// 双通道发（直连 MQTT 的网关 + 经网关转 ESP-NOW 的节点），各连发 3 次防丢。
+  void sendToDevice(String id, String cmd) {
+    if (id.trim().isEmpty) return;
+    final payload = DeviceRegistry.targeted(cmd, id);
+    publish(DeviceRegistry.cmdTopic, payload, kind: '设备', op: '$cmd → $id');
+    for (int i = 0; i < 3; i++) {
+      Future.delayed(Duration(milliseconds: 150 * i), () {
+        publish(DeviceRegistry.legacyCmdTopic, payload);
+      });
+    }
+  }
+
+  /// 广播给所有设备（旧行为，界面上要二次确认）
+  void broadcastDeviceCmd(String cmd) {
+    for (int i = 0; i < 3; i++) {
+      Future.delayed(Duration(milliseconds: 150 * i), () {
+        publish(DeviceRegistry.legacyCmdTopic, cmd);
+      });
+    }
   }
 
   void disconnect() {
