@@ -42,9 +42,12 @@ class _OtaScreenState extends State<OtaScreen> {
 
   Future<void> _pick() async {
     try {
+      // iOS 的文件选择器按 UTType 过滤，.bin 不是系统注册类型，
+      // 用 FileType.custom 会直接打不开（甚至闪退），所以 iOS 走 FileType.any。
+      final isIOS = Platform.isIOS;
       final r = await FilePicker.platform.pickFiles(
-        type: FileType.custom,
-        allowedExtensions: ['bin'],
+        type: isIOS ? FileType.any : FileType.custom,
+        allowedExtensions: isIOS ? null : const ['bin'],
         withData: true,
       );
       if (r == null || r.files.isEmpty) return;
@@ -53,6 +56,27 @@ class _OtaScreenState extends State<OtaScreen> {
       if (data == null) {
         _toast('读不到文件内容，换一个文件试试');
         return;
+      }
+      // ESP32/ESP8266 的 app 固件都以 0xE9 开头，选错文件刷进去会变砖
+      if (data.length < 32 * 1024) {
+        _toast('只有 ${(data.length / 1024).toStringAsFixed(0)} KB，不像固件');
+        return;
+      }
+      if (data[0] != 0xE9) {
+        if (!mounted) return;
+        final go = await showDialog<bool>(
+          context: context,
+          builder: (c) => AlertDialog(
+            title: const Text('文件可能不对'),
+            content: Text('${f.name} 不是以 0xE9 开头的 ESP 固件，\n'
+                '刷进去设备可能起不来。仍然继续吗？'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('换一个')),
+              TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('仍然升级')),
+            ],
+          ),
+        );
+        if (go != true) return;
       }
       setState(() {
         _bytes = data;
