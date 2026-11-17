@@ -178,12 +178,16 @@ class DeviceRegistry {
             kind == 'READY' ||
             kind == 'OFFLINE' ||
             kind == 'WIFIFAIL') {
+          // ★ 4.5 起八键的心跳 READY 也带真实 IP。判定看 IP 而不是看报文名：
+          //   有 IP = 确实在升级窗口里（能升级），没 IP 才是纯透传。
+          final ipv = p[3].trim();
+          final hasIp = ipv.isNotEmpty && ipv != '0.0.0.0';
           _touch(
             p[2],
             type: typeForId(p[2]),
-            ip: p[3],
+            ip: ipv,
             ver: p.length >= 5 ? p[4] : '',
-            mode: kind == 'ANNOUNCE' ? 'ota' : 'transparent',
+            mode: (kind == 'ANNOUNCE' || hasIp) ? 'ota' : 'transparent',
           );
           return true;
         }
