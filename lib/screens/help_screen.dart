@@ -7,7 +7,13 @@ class CmdItem {
   final String cmd;
   final String usage;
   final String note;
-  const CmdItem(this.cmd, this.usage, {this.note = ''});
+  /// 发送主题；为空表示这是"回报格式"（App 只读不写）
+  final String topic;
+  const CmdItem(this.cmd, this.usage, {this.note = '', this.topic = ''});
+
+  /// 点条目复制的内容：有主题就复制「主题|载荷」整条，方便直接粘到 ota_cmd.py
+  String get copyText =>
+      topic.isNotEmpty ? '$topic|$cmd' : cmd;
 }
 
 class CmdGroup {
@@ -18,91 +24,118 @@ class CmdGroup {
 }
 
 const List<CmdGroup> kCmdGroups = [
-  CmdGroup('继电器 · 天问板 4 路',
-      hint: '发到 cmd/<设备id> 或由八键节点本地发串口。纯文本，不加引号/换行',
+  CmdGroup('★ 唤醒/升级（最常用）',
+      hint: 'Broker 192.168.71.125:1883 · 网关只把 cmd/ 开头的主题转 ESP-NOW。'
+            '点条目可复制「主题|指令」整条',
       items: [
-        CmdItem('JDQaon / JDQaoff', 'A 路 开 / 关', note: '早期实测有效'),
-        CmdItem('JDQbon / JDQboff', 'B 路 开 / 关', note: '早期实测有效'),
-        CmdItem('JDQcon / JDQcoff', 'C 路 开 / 关', note: 'JDQcon 早期试过无效，需现场复核'),
-        CmdItem('JDQdon / JDQdoff', 'D 路 开 / 关', note: 'JDQdon 早期试过无效，需现场复核'),
-        CmdItem('JDQallon / JDQalloff', '四路全开 / 全关', note: '实测有效，最稳'),
-        CmdItem('JDQsw', '四路整体翻转'),
-        CmdItem('JDQabon / JDQaboff / JDQabsw', 'AB 两路 开 / 关 / 翻转', note: '旧版 App 用'),
-        CmdItem('JDQcdon / JDQcdoff / JDQcdsw', 'CD 两路 开 / 关 / 翻转', note: '旧版 App 用'),
-        CmdItem('nodes/relay1/state|{...}', '状态回报（上行）', note: '状态不变时天问不回报，别误判断线'),
+        CmdItem('OTA:REBOOT|<设备ID>', '唤醒指定设备进 5 分钟升级窗口（拿 IP）',
+            topic: 'cmd/broadcast', note: '★ 唯一有效的唤醒通道；其他设备比对 ID 后忽略'),
+        CmdItem('OTA:REBOOT', '唤醒所有旧设备（广播，会惊动一片，慎用）',
+            topic: 'cmd/broadcast'),
+        CmdItem('OTA:PING|<设备ID>', '探活，回 OTA:PONG:<id>:ota/transparent',
+            topic: 'cmd/broadcast'),
+        CmdItem('OTA:ON|<设备ID>', '直接进升级窗口（不重启）', topic: 'cmd/broadcast'),
+        CmdItem('OTA:OFF|<设备ID>', '立刻重启回纯透传', topic: 'cmd/broadcast'),
+        CmdItem('DEV:SCAN', '让所有节点立刻上报一次（刷新 App 设备列表）',
+            topic: 'cmd/broadcast'),
       ]),
-  CmdGroup('八键节点 · 物理按键映射',
-      hint: 'COM14 板，PCB 绕圈布线，实测键号 0,7,1,6,2,5,3,4',
+  CmdGroup('四路继电器 relay-3fd42a',
+      hint: '8266 节点，MAC 2C:3A:E8:3F:D4:2A。引脚 A=GPIO14 B=GPIO12 C=GPIO4 D=GPIO5',
       items: [
-        CmdItem('第1行 左 / 右', 'P0 JDQaon / P7 JDQaoff'),
-        CmdItem('第2行 左 / 右', 'P1 JDQbon / P6 JDQboff'),
-        CmdItem('第3行 左 / 右', 'P2 JDQcon / P5 JDQcoff'),
-        CmdItem('第4行 左 / 右', 'P3 JDQdon / P4 JDQdoff'),
-        CmdItem('ir/living/key', '按键上报主题（键号 0~15）'),
+        CmdItem('JDQaon / JDQaoff', 'A 路 开 / 关', topic: 'cmd/relay1'),
+        CmdItem('JDQbon / JDQboff', 'B 路 开 / 关', topic: 'cmd/relay1'),
+        CmdItem('JDQcon / JDQcoff', 'C 路 开 / 关', topic: 'cmd/relay1'),
+        CmdItem('JDQdon / JDQdoff', 'D 路 开 / 关', topic: 'cmd/relay1'),
+        CmdItem('JDQallon / JDQalloff', '四路全开 / 全关（最稳）', topic: 'cmd/relay1'),
+        CmdItem('JDQsw', '四路整体翻转', topic: 'cmd/relay1'),
+        CmdItem('JDQabon / JDQaboff / JDQabsw', 'AB 两路 开 / 关 / 翻转', topic: 'cmd/relay1'),
+        CmdItem('JDQcdon / JDQcdoff / JDQcdsw', 'CD 两路 开 / 关 / 翻转', topic: 'cmd/relay1'),
+        CmdItem('{"a":1,"b":0,"c":0,"d":0}', '状态回报（App 只读，30 秒心跳）',
+            note: '主题 nodes/relay1/state',
+            topic: 'nodes/relay1/state'),
       ]),
-  CmdGroup('MQTT 主题总表',
-      hint: 'Broker 192.168.71.89:1883 · 网关 192.168.71.114 · ESP-NOW 信道 13',
+  CmdGroup('配网 / 改名',
+      hint: '改 WiFi 走 ESP-NOW 广播；NAME| 改名只有 ir/living/uart_tx 会被网关处理',
       items: [
-        CmdItem('ir/living/cmd', 'App → 网关：JSON 红外指令'),
-        CmdItem('ir/living/status', '网关 → App：中文阶段播报 / 上线 / info'),
-        CmdItem('ir/living/code', '网关 → App：学到的编码 NEC: / RAW:'),
-        CmdItem('ir/living/uart', '天问/节点 → 网关 → App：TXT: / HEX: 上行'),
-        CmdItem('ir/living/uart_tx', 'App → 网关 → ESP-NOW 广播：纯文本指令'),
-        CmdItem('ir/living/key', '八键节点 → App：键号'),
-        CmdItem('ir/living/state', '网关 → App：红外状态'),
-        CmdItem('home/devices/announce', '模块 → App：设备上线 JSON（新）'),
-        CmdItem('home/devices/cmd', 'App → 模块：改名等指令（新）'),
+        CmdItem('WIFI|<ssid>|<密码>', '改 WiFi 账号密码：存 EEPROM + 重启验证',
+            topic: 'cmd/broadcast',
+            note: 'SSID≤32、密码≤64、不能含 |；密码明文，仅自家局域网用'),
+        CmdItem('WIFI?', '查当前 SSID 与连接状态（不回传密码）', topic: 'cmd/broadcast'),
+        CmdItem('NAME|<设备ID>|<新名字>', '给指定模块改名（支持中文）',
+            topic: 'ir/living/uart_tx',
+            note: '★ 改名的唯一有效主题；其他指令发这里网关不转 ESP-NOW'),
       ]),
-  CmdGroup('ESP-01 透传桥 · OTA 指令',
-      hint: '全部发到 ir/living/uart_tx，纯文本。广播无 ACK，同一条连发 3 次',
+  CmdGroup('DS18B20 温度节点 temp-ce5190',
+      hint: 'DQ=GPIO2，需 4.7k 上拉。数据每 5 秒上报',
       items: [
-        CmdItem('OTA:REBOOT', '重启 → 连 WiFi + 开 /up 网页 5 分钟 + 报 IP', note: '主用；平时不联网，只有这条才联网'),
-        CmdItem('OTA:ON', '直接进 5 分钟升级窗口（不重启，双保险）', note: '窗口内重复发可续期'),
-        CmdItem('OTA:OFF', '立即重启回纯透传'),
-        CmdItem('OTA:PING', '探活，回 OTA:PONG:<id>:ota/transparent'),
-        CmdItem('WIFI|<ssid>|<pass>', '存 EEPROM → 重启用新凭据连接', note: 'SSID≤32、密码≤64，别含 |；密码明文'),
-        CmdItem('WIFI?', '查当前 SSID 与连接状态（不回传密码）'),
-        CmdItem('NAME|<deviceId>|<新名字>', '给指定模块改名（新）', note: '广播指令，必须带 ID'),
+        CmdItem('25.31', '温度值（摄氏度），上行',
+            topic: 'sensors/temp1/temperature', note: '网关收到后 publish 到 MQTT 同名主题'),
+        CmdItem('OTA:REBOOT|temp-ce5190', '唤醒升级（同第一组）', topic: 'cmd/broadcast'),
       ]),
-  CmdGroup('ESP-01 · 回报格式',
-      hint: '出现在 ir/living/uart，带 TXT: 前缀',
+  CmdGroup('红外网关 · ir/living/cmd（JSON）',
+      hint: '设备 gw-05b16c(.89) / gw-9035c2(.4)。网页 OTA：http://<IP>/up',
       items: [
-        CmdItem('OTA:READY:<id>:0.0.0.0:<ver>', '普通上电，纯透传（不连 WiFi）'),
+        CmdItem('{"cmd":"learn","timeout":20}', '开学习窗口，20 秒内按遥控器',
+            topic: 'ir/living/cmd'),
+        CmdItem('{"cmd":"send","code":"NEC:0x805"}', '发一个码，支持 RAW:',
+            topic: 'ir/living/cmd'),
+        CmdItem('{"cmd":"hold","code":"...","ms":5000}', '长按连发（如投影开关）',
+            topic: 'ir/living/cmd'),
+        CmdItem('{"cmd":"start","code":"...","interval":110}', '按住连发 / 信标',
+            topic: 'ir/living/cmd'),
+        CmdItem('{"cmd":"stop"}', '停连发', topic: 'ir/living/cmd'),
+        CmdItem('{"cmd":"replay","times":3}', '重放最近学到的码', topic: 'ir/living/cmd'),
+        CmdItem('{"cmd":"lastcode"}', '回发最近编码到 code 主题', topic: 'ir/living/cmd'),
+        CmdItem('{"cmd":"info"}', '回报信道 / RSSI / IP / 内存', topic: 'ir/living/cmd'),
+        CmdItem('{"cmd":"ac","power":1,"temp":26}', '按状态生成空调码（富士通协议）',
+            topic: 'ir/living/cmd'),
+        CmdItem('{"cmd":"acstate"}', '查询当前空调状态', topic: 'ir/living/cmd'),
+      ]),
+  CmdGroup('MQTT 主题总表（速查）',
+      hint: '发指令前先确认主题。★ 只有 cmd/ 开头才会被网关转成 ESP-NOW 广播',
+      items: [
+        CmdItem('cmd/broadcast', '★ App/PC → 网关 → ESP-NOW 广播：所有 OTA/WIFI/DEV:SCAN 指令',
+            note: '唤醒设备就发这里'),
+        CmdItem('cmd/relay1', '★ 四路继电器控制（JDQxxx）', note: '网关直接转给 relay1 节点'),
+        CmdItem('ir/living/uart_tx', '⚠ 只有 NAME| 改名有效；其他指令网关不转 ESP-NOW',
+            note: '历史遗留主题，别用来发 OTA'),
+        CmdItem('home/devices/cmd', 'App → 设备：改名等（直连 MQTT 的设备用）'),
+        CmdItem('home/devices/announce', '设备 → App：上线 JSON（网关/红外网关）'),
+        CmdItem('espnow/raw', '节点 → App：八键/ESP01/继电器的心跳与 DEV: 上报',
+            note: 'App 必须订阅这里，否则设备显示离线'),
+        CmdItem('ir/living/uart', '天问/节点 → App：TXT: 前缀的上行'),
+        CmdItem('ir/living/cmd', 'App → 红外网关：JSON 指令'),
+        CmdItem('ir/living/status', '红外网关 → App：阶段播报 / 上线'),
+        CmdItem('ir/living/code', '红外网关 → App：学到的编码'),
+        CmdItem('ir/living/key', '八键节点 → App：键号上报'),
+        CmdItem('sensors/temp1/temperature', '温度节点 → App：摄氏度'),
+        CmdItem('nodes/relay1/state', '继电器 → App：四路状态 JSON'),
+      ]),
+  CmdGroup('回报格式（App 只读）',
+      hint: '这些是设备发出来的，出现在 espnow/raw 或 ir/living/uart（带 TXT: 前缀）',
+      items: [
+        CmdItem('OTA:READY:<id>:<ip>:<ver>', '普通上电/心跳；ip=0.0.0.0 表示纯透传',
+            note: 'ip 非 0 就是在升级窗口，能升级'),
         CmdItem('OTA:ANNOUNCE:<id>:<ip>:<ver>', '进升级窗口，网页 http://<ip>/up'),
-        CmdItem('OTA:REBOOTING', '收到重启指令'),
-        CmdItem('OTA:OFFLINE:<id>:<ip>:<ver>', '退出升级窗口'),
-        CmdItem('OTA:WIFIFAIL:<id>:<ip>:<ver>', 'WiFi 连不上，自动重启回透传'),
+        CmdItem('OTA:PONG:<id>:ota/transparent', 'OTA:PING 的答复'),
+        CmdItem('OTA:REBOOTING / OTA:OFFLINE', '收到重启 / 退出窗口'),
         CmdItem('OTA:WIFICFG:<id>:<ssid>:connected', 'WIFI? 的答复'),
-        CmdItem('OTA:WIFISAVED / OTA:WIFIBAD', '改 WiFi 指令结果'),
+        CmdItem('OTA:WIFISAVED / OTA:WIFIFAIL', '改 WiFi 结果 / 连不上自动退回'),
+        CmdItem('DEV:{...}', '设备身份 JSON；长报文经天问串口会截断，短报文为准'),
       ]),
-  CmdGroup('8266 红外网关 · ir/living/cmd（JSON）',
-      hint: '网页 OTA：http://<设备IP>/up （根路径 404，无密码；App 里点设备卡片也能直接传）',
+  CmdGroup('常用流程 · 踩坑',
+      hint: '忘了先看这里',
       items: [
-        CmdItem('{"cmd":"learn","timeout":20}', '开学习窗口，20 秒内按遥控器'),
-        CmdItem('{"cmd":"send","code":"NEC:0x805"}', '发一个码，支持 RAW:'),
-        CmdItem('{"cmd":"hold","code":"...","ms":5000,"interval":108}', '本地阻塞连发', note: '长按 5 秒可开关投影'),
-        CmdItem('{"cmd":"start","code":"...","interval":110,"ms":3000}', '按住连发 / 信标'),
-        CmdItem('{"cmd":"stop"}', '停连发'),
-        CmdItem('{"cmd":"replay","times":3}', '重放最近学到的码'),
-        CmdItem('{"cmd":"lastcode"}', '把最近编码回发到 code 主题'),
-        CmdItem('{"cmd":"info"}', '回报信道 / RSSI / IP / 内存'),
-        CmdItem('{"cmd":"ac","power":1,"mode":"cool","temp":26}', '按状态生成空调码'),
-        CmdItem('{"cmd":"acstate"}', '查询当前空调状态'),
-        CmdItem('{"cmd":"acprobe"}', '全协议探测'),
-        CmdItem('{"cmd":"actry","proto":"KELON","temp":26}', '盲试指定协议'),
-      ]),
-  CmdGroup('常用流程 · 现场备注',
-      hint: '踩过的坑，忘了先看这里',
-      items: [
-        CmdItem('升级 ESP-01', '点设备卡片「手机升级固件」直接选 bin 上传；或浏览器打开 http://<IP>/up',
+        CmdItem('升级任意节点', '① cmd/broadcast 发 OTA:REBOOT|<ID> → ② 等设备报 IP → '
+            '③ 点设备卡片「手机升级固件」选 bin → ④ 自动重启回透传',
             note: '窗口 5 分钟；bin ≤470KB，分区 1MB(FS:64KB OTA:~470KB)'),
-        CmdItem('断电重插', '永远回纯透传（RTC 标志被清），不会莫名联网'),
-        CmdItem('ESP-01 接线', 'EN→3.3V、IO0 悬空/3.3V、VCC 3.3V≥300mA、共地、TX↔RX 交叉',
-            note: 'IO0 拉 GND 是下载模式；座子上的烧写口是给天问板的'),
-        CmdItem('别用 WiFi.disconnect() 回透传', '实测会弄坏 ESP-NOW 接收，再也唤不醒 → 用 ESP.restart()'),
-        CmdItem('红外发射板', '原板 5V 有问题；换天问 5V 板直供 IN 口后灯光明显、发热快，注意散热'),
-        CmdItem('Basic Auth 坑', 'ESP8266WebServer 认证失败返回空响应 → 所有网页无密码 + 隐藏路径'),
-        CmdItem('PC 工具', 'ESP_IR_Debug.exe（MQTT+串口）、ota_cmd.py（指令）、mqtt_watch.py（监听）'),
+        CmdItem('唤不醒？', '99% 是主题发错了：必须 cmd/broadcast。'
+            'ir/living/uart_tx 除 NAME| 外网关根本不转 ESP-NOW'),
+        CmdItem('换 IP 后设备变两台？', '不会。ID 由 MAC 派生，App 按 MAC 归并并自动迁移旧名字'),
+        CmdItem('中文名乱码？', 'PC 调试器用 ESP_IR_Debug_v3.exe（已换中文字体）；'
+            'Python 端显示正常说明数据没问题'),
+        CmdItem('别用 WiFi.disconnect() 回透传', '实测会弄坏 ESP-NOW 接收导致唤不醒 → 用 ESP.restart()'),
+        CmdItem('PC 工具', '全屋智能/05_工具脚本/：ESP_IR_Debug_v3.exe、ota_cmd.py、mqtt_watch.py'),
       ]),
 ];
 
@@ -192,11 +225,11 @@ class _HelpScreenState extends State<HelpScreen> {
   Widget _row(BuildContext context, CmdItem i, ColorScheme cs) {
     return InkWell(
       onTap: () async {
-        await Clipboard.setData(ClipboardData(text: i.cmd));
+        await Clipboard.setData(ClipboardData(text: i.copyText));
         if (context.mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
-                content: Text('已复制：${i.cmd}', maxLines: 1),
+                content: Text('已复制：${i.copyText}', maxLines: 1),
                 duration: const Duration(seconds: 1)),
           );
         }
@@ -223,6 +256,15 @@ class _HelpScreenState extends State<HelpScreen> {
                     size: 13, color: cs.onSurface.withOpacity(0.35)),
               ],
             ),
+            if (i.topic.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Text('主题：${i.topic}',
+                    style: TextStyle(
+                        fontSize: 10,
+                        fontFamily: 'monospace',
+                        color: cs.primary.withOpacity(0.8))),
+              ),
             const SizedBox(height: 2),
             Text(i.usage,
                 style: TextStyle(
