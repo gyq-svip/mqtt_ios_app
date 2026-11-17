@@ -11,6 +11,7 @@ import 'ir_learn_screen.dart';
 import 'task_edit_screen.dart';
 import 'devices_screen.dart';
 import 'help_screen.dart';
+import 'wifi_setup_screen.dart';
 
 class ManageScreen extends StatefulWidget {
   const ManageScreen({super.key});
@@ -47,6 +48,12 @@ class _ManageScreenState extends State<ManageScreen> {
                       context,
                       MaterialPageRoute(
                           builder: (_) => const HelpScreen()));
+                }, cs),
+                _quick(context, Icons.wifi_password, '配 WiFi', () {
+                  Navigator.push(
+                      context,
+                      MaterialPageRoute(
+                          builder: (_) => const WifiSetupScreen()));
                 }, cs),
                 _quick(context, Icons.sensors, '红外学习', () {
                   Navigator.push(
