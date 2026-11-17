@@ -61,6 +61,8 @@ class KnownDevice {
         return '红外网关';
       case 'key-node':
         return '八键节点';
+      case 'relay-node':
+        return '四路继电器';
       case 'mqtt-broker':
         return 'MQTT 网关';
       case 'esp32':
@@ -102,7 +104,10 @@ class DeviceRegistry {
 
   /// 改名指令：ESP-NOW 是广播，所以必须带 deviceId，只有匹配的模块才改。
   static const String cmdTopic = 'home/devices/cmd';
-  static const String legacyCmdTopic = 'ir/living/uart_tx';
+  // ★ 1.17.4：网关只把 cmd/ 开头的主题转成 ESP-NOW 广播。
+  //   旧值 ir/living/uart_tx 只有 NAME| 改名会被网关读，OTA:* 指令根本不会
+  //   用 ESP-NOW 发出去 → 设备收不到 → 表现为"唤不醒"。改走 cmd/broadcast。
+  static const String legacyCmdTopic = 'cmd/broadcast';
   static const String scanPayload = 'DEV:SCAN';
   static const String pingPayload = 'OTA:PING';
 
@@ -220,8 +225,19 @@ class DeviceRegistry {
       }
     }
 
-    // ④ 八键节点 / 天问状态心跳（没有 id，优先挂到已知的八键节点上）
-    if (s.startsWith('nodes/relay1/state') || topic == 'ir/living/key') {
+    // ④ 四路继电器节点：独立设备（8266，MAC 尾 D42A），它只发 nodes/relay1/state，
+    //   不发 DEV:/OTA:ANNOUNCE，所以以前被误挂到八键名下、设备管理页看不到它。
+    //   现在单独登记一台 relay1，App 面板与设备管理都能看到真实在线状态。
+    if (topic == 'nodes/relay1/state' || s.startsWith('nodes/relay1/state')) {
+      _touch('relay1',
+          name: '四路继电器',
+          type: 'relay-node',
+          mode: 'online',
+          mac: '2C:3A:E8:3F:D4:2A');
+      return true;
+    }
+    // ⑤ 八键节点按键心跳（没有 id，挂到已知的八键节点上）
+    if (topic == 'ir/living/key' || s.startsWith('ir/living/key')) {
       final node = devices.values.where((d) => d.type == 'key-node');
       if (node.isNotEmpty) {
         _touch(node.first.id, type: 'key-node', mode: 'transparent');

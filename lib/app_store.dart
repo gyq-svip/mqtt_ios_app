@@ -745,7 +745,7 @@ class AppStore extends ChangeNotifier {
     publish(DeviceRegistry.cmdTopic, payload);
     for (int i = 0; i < 3; i++) {
       Future.delayed(Duration(milliseconds: 150 * i), () {
-        publish(DeviceRegistry.legacyCmdTopic, payload);
+        publish('ir/living/uart_tx', payload);   // 改名：网关只在这个主题处理 NAME|
       });
     }
     save();
