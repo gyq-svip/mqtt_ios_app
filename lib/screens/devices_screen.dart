@@ -205,6 +205,8 @@ class _DevicesScreenState extends State<DevicesScreen> {
           deviceId: d.id,
           ip: d.ip,
           ver: d.ver,
+          typeLabel: d.typeLabel,
+          deviceType: d.type,
         ),
       ),
     );

@@ -11,11 +11,21 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+/// 固件指纹：bin 里带明文版本串，据此判断这份文件该刷到哪种设备上
+class FwInfo {
+  final String title; // 人看的名字
+  final String chip; // ESP32 / ESP8266
+  final String kind; // ir / esp01 / key / broker
+  const FwInfo(this.title, this.chip, this.kind);
+}
+
 class OtaScreen extends StatefulWidget {
   final String deviceName;
   final String deviceId;
   final String ip;
   final String ver;
+  final String typeLabel;
+  final String deviceType;
 
   const OtaScreen({
     super.key,
@@ -23,6 +33,8 @@ class OtaScreen extends StatefulWidget {
     required this.deviceId,
     required this.ip,
     this.ver = '',
+    this.typeLabel = '',
+    this.deviceType = '',
   });
 
   @override
@@ -37,8 +49,73 @@ class _OtaScreenState extends State<OtaScreen> {
   double _progress = 0;
   String _message = '';
   bool _ok = false;
+  FwInfo? _fw; // 选中的 bin 是哪种设备的固件
 
   String get _base => 'http://${widget.ip}';
+
+  /// 扫描 bin 里的版本串判断固件归属。只扫前 1.6MB，够覆盖所有 ESP bin。
+  static FwInfo? detectFirmware(Uint8List b) {
+    if (b.length < 32 * 1024) return null;
+    final end = b.length < 1600000 ? b.length : 1600000;
+    final s = String.fromCharCodes(b, 0, end);
+    if (s.contains('IRTest32-')) {
+      return const FwInfo('红外网关固件（ESP32）', 'ESP32', 'ir');
+    }
+    if (s.contains('IRTest8266-')) {
+      return const FwInfo('红外网关固件（ESP8266）', 'ESP8266', 'ir');
+    }
+    if (s.contains('ESP01-Bridge-OTA')) {
+      return const FwInfo('ESP-01 透传桥固件', 'ESP8266', 'esp01');
+    }
+    if (s.contains('KFB-8Key-')) {
+      return const FwInfo('八键节点固件', 'ESP8266', 'key');
+    }
+    if (s.contains('MQTTBroker-')) {
+      return const FwInfo('MQTT 网关固件', 'ESP32', 'broker');
+    }
+    return null;
+  }
+
+  String get _expectKind {
+    switch (widget.deviceType) {
+      case 'ir-gateway':
+        return 'ir';
+      case 'esp01-bridge':
+        return 'esp01';
+      case 'key-node':
+        return 'key';
+      case 'mqtt-broker':
+        return 'broker';
+      default:
+        return '';
+    }
+  }
+
+  /// 从当前固件版本串推断这台设备的芯片
+  String get _devChip {
+    final v = widget.ver;
+    if (v.contains('IRTest32')) return 'ESP32';
+    if (v.contains('IRTest8266')) return 'ESP8266';
+    if (v.contains('ESP01-Bridge')) return 'ESP8266';
+    if (v.contains('KFB-8Key')) return 'ESP8266';
+    if (v.contains('MQTTBroker')) return 'ESP32';
+    return '';
+  }
+
+  /// 非空表示选错了固件，禁止上传
+  String? get _mismatch {
+    final f = _fw;
+    if (f == null) return null;
+    final ek = _expectKind;
+    if (ek.isNotEmpty && f.kind != ek) {
+      return '固件不匹配：选的是「${f.title}」，但这台是「${widget.typeLabel.isEmpty ? widget.deviceType : widget.typeLabel}」';
+    }
+    final dc = _devChip;
+    if (dc.isNotEmpty && f.chip != dc) {
+      return '芯片不匹配：文件是 ${f.chip} 的固件，这台是 $dc，刷了会起不来';
+    }
+    return null;
+  }
 
   Future<void> _pick() async {
     try {
@@ -57,34 +134,27 @@ class _OtaScreenState extends State<OtaScreen> {
         _toast('读不到文件内容，换一个文件试试');
         return;
       }
-      // ESP32/ESP8266 的 app 固件都以 0xE9 开头，选错文件刷进去会变砖
-      if (data.length < 32 * 1024) {
-        _toast('只有 ${(data.length / 1024).toStringAsFixed(0)} KB，不像固件');
+      // ESP32/ESP8266 的 app 固件都以 0xE9 开头，别的文件刷进去必砖
+      if (data.length < 32 * 1024 || data[0] != 0xE9) {
+        _toast('这不是 ESP 固件（应以 0xE9 开头），别刷');
         return;
       }
-      if (data[0] != 0xE9) {
-        if (!mounted) return;
-        final go = await showDialog<bool>(
-          context: context,
-          builder: (c) => AlertDialog(
-            title: const Text('文件可能不对'),
-            content: Text('${f.name} 不是以 0xE9 开头的 ESP 固件，\n'
-                '刷进去设备可能起不来。仍然继续吗？'),
-            actions: [
-              TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('换一个')),
-              TextButton(onPressed: () => Navigator.pop(c, true), child: const Text('仍然升级')),
-            ],
-          ),
-        );
-        if (go != true) return;
+      // 靠 bin 里的版本串认设备型号，选错直接拒
+      final info = detectFirmware(data);
+      if (info == null) {
+        _toast('认不出固件类型。本 App 只刷：IRTest32 / IRTest8266 / ESP01-Bridge / KFB-8Key / MQTTBroker');
+        return;
       }
       setState(() {
         _bytes = data;
         _fileName = f.name;
+        _fw = info;
         _message = '';
         _ok = false;
         _progress = 0;
       });
+      final mm = _mismatch;
+      if (mm != null) _toast(mm);
     } catch (e) {
       _toast('选择文件失败：$e');
     }
@@ -100,6 +170,11 @@ class _OtaScreenState extends State<OtaScreen> {
     final bytes = _bytes;
     if (bytes == null || bytes.isEmpty) {
       _toast('先选一个 .bin 固件');
+      return;
+    }
+    final mm = _mismatch;
+    if (mm != null) {
+      _toast(mm);
       return;
     }
     setState(() {
@@ -256,6 +331,7 @@ class _OtaScreenState extends State<OtaScreen> {
                   Text(widget.deviceName,
                       style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
                   const SizedBox(height: 8),
+                  _kv('设备类型', widget.typeLabel.isEmpty ? widget.deviceType : widget.typeLabel),
                   _kv('设备 ID', widget.deviceId),
                   _kv('IP', widget.ip),
                   if (widget.ver.isNotEmpty) _kv('当前版本', widget.ver),
@@ -292,12 +368,39 @@ class _OtaScreenState extends State<OtaScreen> {
           if (_bytes != null)
             Padding(
               padding: const EdgeInsets.only(top: 8, left: 4),
-              child: Text('$_fileName  ·  ${kb.toStringAsFixed(1)} KB',
-                  style: const TextStyle(fontSize: 12)),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text('$_fileName  ·  ${kb.toStringAsFixed(1)} KB',
+                      style: const TextStyle(fontSize: 12)),
+                  if (_fw != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 2),
+                      child: Text('识别为 ${_fw!.title} · ${_fw!.chip}',
+                          style: TextStyle(
+                              fontSize: 11.5,
+                              color: _mismatch == null
+                                  ? Colors.green
+                                  : Colors.red)),
+                    ),
+                  if (_mismatch != null)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Text(_mismatch!,
+                          style: const TextStyle(
+                              fontSize: 11.5,
+                              height: 1.5,
+                              color: Colors.red,
+                              fontWeight: FontWeight.w600)),
+                    ),
+                ],
+              ),
             ),
           const SizedBox(height: 10),
           FilledButton.icon(
-            onPressed: (_bytes == null || _uploading || _rebooting) ? null : _upload,
+            onPressed: (_bytes == null || _uploading || _rebooting || _mismatch != null)
+                ? null
+                : _upload,
             icon: _uploading
                 ? const SizedBox(
                     width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2))

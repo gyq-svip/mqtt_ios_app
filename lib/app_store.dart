@@ -697,6 +697,8 @@ class AppStore extends ChangeNotifier {
     s.add('$node/uart');
     s.add('$node/key');
     s.add('home/devices/#');
+    // ★ 天问板把 ESP-NOW 收到的回报转到这里（八键节点的 60s 心跳就在这）
+    s.add('espnow/raw');
     return s;
   }
 
@@ -714,6 +716,7 @@ class AppStore extends ChangeNotifier {
     subscribeTopic('home/devices/#');
     final node = irNode.trim().isEmpty ? 'ir/living' : irNode.trim();
     subscribeTopic('$node/#');
+    subscribeTopic('espnow/raw');
     _deviceSubscribed = true;
   }
 
