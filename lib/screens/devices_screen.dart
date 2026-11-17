@@ -299,6 +299,18 @@ class _DevicesScreenState extends State<DevicesScreen> {
                     ),
                   ),
                 ),
+              )
+            else if (d.supportsOtaWindow)
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  '无 IP · 纯透传中${d.type == 'key-node' ? '（ESP-NOW，不连 WiFi）' : ''}\n'
+                  '要升级先点「进升级窗口」，它上线后会拿到 IP，5 分钟内可升级',
+                  style: TextStyle(
+                      fontSize: 10.5,
+                      height: 1.55,
+                      color: cs.onSurface.withOpacity(0.55)),
+                ),
               ),
             const SizedBox(height: 8),
             Wrap(

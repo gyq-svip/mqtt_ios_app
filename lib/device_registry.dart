@@ -131,6 +131,17 @@ class DeviceRegistry {
 
   bool _oldIpId(String id) => RegExp(r'^gw-\d{8,12}$').hasMatch(id);
 
+  /// 旧固件的文本回报里没有 type 字段，只能按 ID 前缀推断
+  /// （八键节点 kfb-、ESP-01 桥 esp01-、红外网关 gw-、MQTT 网关 broker-）
+  static String typeForId(String id) {
+    final s = id.trim().toLowerCase();
+    if (s.startsWith('kfb-')) return 'key-node';
+    if (s.startsWith('esp01-')) return 'esp01-bridge';
+    if (s.startsWith('gw-')) return 'ir-gateway';
+    if (s.startsWith('broker-')) return 'mqtt-broker';
+    return '';
+  }
+
   /// 返回 true 表示注册表有变化（需要刷新 UI）。
   bool ingest(String topic, String payload) {
     var s = payload.trim();
@@ -169,15 +180,20 @@ class DeviceRegistry {
             kind == 'WIFIFAIL') {
           _touch(
             p[2],
-            type: 'esp01-bridge',
-            ip: p[3] == '0.0.0.0' ? '' : p[3],
+            type: typeForId(p[2]),
+            ip: p[3],
             ver: p.length >= 5 ? p[4] : '',
             mode: kind == 'ANNOUNCE' ? 'ota' : 'transparent',
           );
           return true;
         }
+        // 探活回应也能刷新在线时间（八键节点平时不连 WiFi，IP 是 0.0.0.0）
+        if (kind == 'PONG') {
+          _touch(p[2], type: typeForId(p[2]), mode: p.length >= 4 ? p[3] : '');
+          return true;
+        }
         if (kind == 'WIFICFG') {
-          _touch(p[2], type: 'esp01-bridge', mode: 'transparent');
+          _touch(p[2], type: typeForId(p[2]), mode: 'transparent');
           return true;
         }
       }
